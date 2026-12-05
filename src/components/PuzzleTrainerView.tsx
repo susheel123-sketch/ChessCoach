@@ -1,0 +1,459 @@
+import React, { useMemo, useState } from 'react';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  Eye,
+  Flame,
+  Lightbulb,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
+import type {
+  GamePhase,
+  MistakeCategory,
+  MistakeSeverity,
+  PuzzleItem,
+} from '../types/chess';
+import { CATEGORY_LABELS } from '../analysis/gameRunner';
+import { uciToMoveObj } from '../analysis/chessHelpers';
+import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
+import { CategoryBadge, SeverityBadge } from './SeverityBadge';
+
+interface PuzzleTrainerViewProps {
+  puzzles: PuzzleItem[];
+  solvedIds: Set<string>;
+  onMarkSolved: (puzzleId: string) => void;
+  initialPuzzleId: string | null;
+  isAnalyzing: boolean;
+  onAnalyzeAll: () => void;
+  onOpenGame: (gameId: string) => void;
+  totalGamesFetched: number;
+}
+
+export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
+  puzzles,
+  solvedIds,
+  onMarkSolved,
+  initialPuzzleId,
+  isAnalyzing,
+  onAnalyzeAll,
+  onOpenGame,
+  totalGamesFetched,
+}) => {
+  const [severityFilter, setSeverityFilter] = useState<'all' | MistakeSeverity>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | MistakeCategory>('all');
+  const [phaseFilter, setPhaseFilter] = useState<'all' | GamePhase>('all');
+  const [unsolvedOnly, setUnsolvedOnly] = useState(false);
+
+  const [selectedId, setSelectedId] = useState<string | null>(initialPuzzleId);
+  const [status, setStatus] = useState<'playing' | 'wrong' | 'solved' | 'revealed'>('playing');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
+  const [displayFen, setDisplayFen] = useState<string | null>(null);
+  const [streak, setStreak] = useState(0);
+
+  // Sync if caller passes a new initialPuzzleId
+  const [prevInitialId, setPrevInitialId] = useState<string | null>(initialPuzzleId);
+  if (initialPuzzleId !== prevInitialId) {
+    setPrevInitialId(initialPuzzleId);
+    if (initialPuzzleId) {
+      setSelectedId(initialPuzzleId);
+      setStatus('playing');
+      setFeedback(null);
+      setHintLevel(0);
+      setDisplayFen(null);
+    }
+  }
+
+  const filteredPuzzles = useMemo(() => {
+    return puzzles.filter((p) => {
+      if (severityFilter !== 'all' && p.severity !== severityFilter) return false;
+      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+      if (phaseFilter !== 'all' && p.phase !== phaseFilter) return false;
+      if (unsolvedOnly && solvedIds.has(p.id)) return false;
+      return true;
+    });
+  }, [puzzles, severityFilter, categoryFilter, phaseFilter, unsolvedOnly, solvedIds]);
+
+  const currentIndex = useMemo(() => {
+    if (filteredPuzzles.length === 0) return -1;
+    if (selectedId) {
+      const idx = filteredPuzzles.findIndex((p) => p.id === selectedId);
+      if (idx !== -1) return idx;
+    }
+    return 0;
+  }, [filteredPuzzles, selectedId]);
+
+  const currentPuzzle = currentIndex >= 0 ? filteredPuzzles[currentIndex] : null;
+
+  const resetPuzzleState = (nextId: string | null) => {
+    setSelectedId(nextId);
+    setStatus('playing');
+    setFeedback(null);
+    setHintLevel(0);
+    setDisplayFen(null);
+  };
+
+  if (puzzles.length === 0) {
+    return (
+      <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
+        <h3 className="text-base font-bold text-stone-900">No mistake puzzles yet</h3>
+        <p className="mx-auto mt-1 max-w-md text-sm text-stone-500">
+          {totalGamesFetched === 0
+            ? 'Import your games from Chess.com or Lichess (or try the demo games) and run Stockfish analysis to turn your mistakes into puzzles.'
+            : 'Analyze your fetched games with Stockfish to generate interactive puzzles from your mistakes.'}
+        </p>
+        {totalGamesFetched > 0 && (
+          <button
+            type="button"
+            disabled={isAnalyzing}
+            onClick={onAnalyzeAll}
+            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            <Cpu className="h-4 w-4" />
+            {isAnalyzing ? 'Analyzing games...' : 'Analyze Games Now'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const activeFen = displayFen ?? currentPuzzle?.fen ?? '';
+
+  const handleUserMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
+    if (!currentPuzzle || status === 'solved' || status === 'revealed') return;
+
+    const chess = new Chess(currentPuzzle.fen);
+    let move;
+    try {
+      move = chess.move(promotion ? { from, to, promotion } : { from, to });
+    } catch {
+      return;
+    }
+
+    const playedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
+    if (playedUci === currentPuzzle.bestMoveUci) {
+      setDisplayFen(chess.fen());
+      setStatus('solved');
+      setFeedback(`Spot on! ${currentPuzzle.bestMoveSan} is Stockfish's top move.`);
+      onMarkSolved(currentPuzzle.id);
+      setStreak((s) => s + 1);
+      return;
+    }
+
+    setStreak(0);
+    setStatus('wrong');
+    if (playedUci === currentPuzzle.playedMoveUci) {
+      setFeedback(
+        `That was your game move (${currentPuzzle.playedMoveSan})! ${currentPuzzle.reason} Try finding a stronger move.`
+      );
+    } else {
+      setFeedback(
+        `${move.san} isn't the strongest here — try looking for a sharper move or use a hint.`
+      );
+    }
+  };
+
+  const handleHint = () => {
+    if (!currentPuzzle || status === 'solved' || status === 'revealed') return;
+    setHintLevel((lvl) => (lvl < 2 ? ((lvl + 1) as 0 | 1 | 2) : 2));
+  };
+
+  const handleReveal = () => {
+    if (!currentPuzzle) return;
+    const bestObj = uciToMoveObj(currentPuzzle.bestMoveUci);
+    if (bestObj) {
+      try {
+        const ch = new Chess(currentPuzzle.fen);
+        ch.move(bestObj);
+        setDisplayFen(ch.fen());
+      } catch {
+        // ignore
+      }
+    }
+    setStatus('revealed');
+    setStreak(0);
+    setFeedback(`Best move was ${currentPuzzle.bestMoveSan}.`);
+  };
+
+  const goRelative = (delta: number) => {
+    if (filteredPuzzles.length === 0) return;
+    const nextIdx =
+      (currentIndex + delta + filteredPuzzles.length) % filteredPuzzles.length;
+    resetPuzzleState(filteredPuzzles[nextIdx].id);
+  };
+
+  const arrows: BoardArrow[] = [];
+  const highlightSquares: Record<string, string> = {};
+  let badge: BoardBadge | null = null;
+
+  if (currentPuzzle) {
+    const bestObj = uciToMoveObj(currentPuzzle.bestMoveUci);
+    if (bestObj) {
+      if (hintLevel >= 1 && status !== 'solved' && status !== 'revealed') {
+        highlightSquares[bestObj.from] = 'ring-4 ring-inset ring-amber-400 bg-amber-300/40';
+      }
+      if (hintLevel >= 2 || status === 'solved' || status === 'revealed') {
+        arrows.push({ from: bestObj.from, to: bestObj.to, color: 'green' });
+      }
+      if (status === 'solved') {
+        badge = { square: bestObj.to, label: '✓', bgClass: 'bg-emerald-600' };
+      }
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by severity"
+            value={severityFilter}
+            onChange={(e) => {
+              setSeverityFilter(e.target.value as 'all' | MistakeSeverity);
+              resetPuzzleState(null);
+            }}
+            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">All Severities</option>
+            <option value="blunder">Blunders (??)</option>
+            <option value="mistake">Mistakes (?)</option>
+            <option value="inaccuracy">Inaccuracies (?!)</option>
+          </select>
+
+          <select
+            aria-label="Filter by mistake type"
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value as 'all' | MistakeCategory);
+              resetPuzzleState(null);
+            }}
+            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">All Mistake Types</option>
+            {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by game phase"
+            value={phaseFilter}
+            onChange={(e) => {
+              setPhaseFilter(e.target.value as 'all' | GamePhase);
+              resetPuzzleState(null);
+            }}
+            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">All Phases</option>
+            <option value="opening">Opening</option>
+            <option value="middlegame">Middlegame</option>
+            <option value="endgame">Endgame</option>
+          </select>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700">
+            <input
+              type="checkbox"
+              checked={unsolvedOnly}
+              onChange={(e) => {
+                setUnsolvedOnly(e.target.checked);
+                resetPuzzleState(null);
+              }}
+              className="accent-emerald-700"
+            />
+            Unsolved only
+          </label>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs font-bold">
+          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800">
+            <Flame className="h-3.5 w-3.5 text-amber-500" />
+            Streak: {streak}
+          </span>
+          <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-800">
+            Solved: {solvedIds.size}/{puzzles.length}
+          </span>
+        </div>
+      </div>
+
+      {!currentPuzzle ? (
+        <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
+          <p className="text-sm font-semibold text-stone-700">
+            No puzzles match these filters.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setSeverityFilter('all');
+              setCategoryFilter('all');
+              setPhaseFilter('all');
+              setUnsolvedOnly(false);
+              resetPuzzleState(null);
+            }}
+            className="mt-3 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+          >
+            Reset Filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Interactive Puzzle Board */}
+          <div className="lg:col-span-6">
+            <div className="mx-auto w-full max-w-[500px]">
+              <ChessBoard
+                fen={activeFen}
+                orientation={currentPuzzle.userColor}
+                interactive={status === 'playing' || status === 'wrong'}
+                onUserMove={handleUserMove}
+                lastMove={
+                  status === 'playing' || status === 'wrong'
+                    ? currentPuzzle.prevOpponentMove
+                    : null
+                }
+                arrows={arrows}
+                highlightSquares={highlightSquares}
+                badge={badge}
+              />
+            </div>
+          </div>
+
+          {/* Puzzle Prompt & Coaching Controls */}
+          <div className="flex flex-col gap-4 lg:col-span-6">
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-stone-400">
+                  Puzzle {currentIndex + 1} of {filteredPuzzles.length}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <SeverityBadge severity={currentPuzzle.severity} />
+                  <CategoryBadge category={currentPuzzle.category} />
+                </div>
+              </div>
+
+              <h3 className="mt-3 text-lg font-bold text-stone-900">
+                Your move as {currentPuzzle.userColor === 'w' ? 'White' : 'Black'}
+              </h3>
+              <p className="mt-1 text-sm text-stone-600">
+                Against <strong>{currentPuzzle.opponent}</strong> ({currentPuzzle.openingName},{' '}
+                {currentPuzzle.dateISO}), you played{' '}
+                <span className="rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-800">
+                  {currentPuzzle.playedMoveSan}
+                </span>
+                . Tap a piece to find the better move.
+              </p>
+
+              {/* Status Feedback */}
+              {feedback && (
+                <div
+                  className={`mt-4 flex items-start gap-2.5 rounded-xl border p-3 text-sm ${
+                    status === 'solved'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : status === 'wrong'
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-stone-200 bg-stone-50 text-stone-800'
+                  }`}
+                >
+                  {status === 'solved' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : status === 'wrong' ? (
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  ) : (
+                    <Eye className="mt-0.5 h-4 w-4 shrink-0 text-stone-600" />
+                  )}
+                  <div className="space-y-1">
+                    <p className="font-semibold">{feedback}</p>
+                    {(status === 'solved' || status === 'revealed') && (
+                      <p className="text-xs leading-relaxed opacity-90">
+                        Why {currentPuzzle.playedMoveSan} was{' '}
+                        {currentPuzzle.severity === 'inaccuracy' ? 'an' : 'a'}{' '}
+                        {currentPuzzle.severity}: {currentPuzzle.reason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {status === 'playing' || status === 'wrong' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleHint}
+                      disabled={hintLevel >= 2}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+                    >
+                      <Lightbulb className="h-3.5 w-3.5" />
+                      {hintLevel === 0
+                        ? 'Hint (Highlight Piece)'
+                        : hintLevel === 1
+                        ? 'Hint (Show Move)'
+                        : 'Hint Shown'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleReveal}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Show Solution
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => resetPuzzleState(currentPuzzle.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Retry Puzzle
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenGame(currentPuzzle.gameId)}
+                  className="ml-auto text-xs font-semibold text-stone-500 hover:text-stone-900 hover:underline"
+                >
+                  Open full game →
+                </button>
+              </div>
+            </div>
+
+            {/* Puzzle Navigation */}
+            <div className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs">
+              <button
+                type="button"
+                onClick={() => goRelative(-1)}
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </button>
+
+              <span className="text-xs font-medium text-stone-500 capitalize">
+                Phase: {currentPuzzle.phase}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => goRelative(1)}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Next Puzzle
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

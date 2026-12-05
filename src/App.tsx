@@ -1,0 +1,390 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Crown,
+  Dumbbell,
+  Gamepad2,
+  ListChecks,
+} from 'lucide-react';
+import { analyzeGame, buildCrossGameInsights } from './analysis/gameRunner';
+import { getSharedEngine } from './engine/stockfishEngine';
+import { fetchPlayerGames } from './services/gameFetcher';
+import { SAMPLE_GAMES, SAMPLE_USERNAME } from './data/sampleGames';
+import {
+  loadAllCachedAnalyses,
+  loadSolvedPuzzleIds,
+  saveCachedAnalysis,
+  saveSolvedPuzzleIds,
+} from './storage/analysisCache';
+import type { AnalyzedGame, FetchFilter, GameRecord } from './types/chess';
+import { GamesSection } from './components/GamesSection';
+import { GameReviewView } from './components/GameReviewView';
+import { InsightsView } from './components/InsightsView';
+import { PuzzleTrainerView } from './components/PuzzleTrainerView';
+
+type TabId = 'games' | 'review' | 'insights' | 'practice';
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('games');
+  const [filter, setFilter] = useState<FetchFilter>({
+    username: '',
+    platform: 'chesscom',
+    timeControls: ['bullet', 'blitz', 'rapid'],
+    color: 'all',
+    dateFrom: '',
+    dateTo: '',
+    limit: 10,
+  });
+
+  const [games, setGames] = useState<GameRecord[]>([]);
+  const [isFetching, setIsFetching] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const [depth, setDepth] = useState<number>(11);
+  const [analyzedMap, setAnalyzedMap] = useState<Record<string, AnalyzedGame>>({});
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<{
+    currentGameIndex: number;
+    totalGames: number;
+    currentGameTitle: string;
+    ply: number;
+    totalPlies: number;
+  } | null>(null);
+  const cancelRef = useRef(false);
+
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [practicePuzzleId, setPracticePuzzleId] = useState<string | null>(null);
+  const [solvedIds, setSolvedIds] = useState<Set<string>>(() => loadSolvedPuzzleIds());
+
+  const insights = useMemo(
+    () => buildCrossGameInsights(games, analyzedMap),
+    [games, analyzedMap]
+  );
+
+  const applyFetchedGames = (loaded: GameRecord[]) => {
+    setGames(loaded);
+    const cached = loadAllCachedAnalyses(
+      loaded.map((g) => g.id),
+      depth
+    );
+    setAnalyzedMap((prev) => ({ ...prev, ...cached }));
+    if (loaded.length > 0) {
+      setSelectedGameId(loaded[0].id);
+    } else {
+      setSelectedGameId(null);
+    }
+  };
+
+  const handleFetchGames = async () => {
+    setFetchError(null);
+    setIsFetching(true);
+    try {
+      const fetched = await fetchPlayerGames(filter);
+      if (fetched.length === 0) {
+        setFetchError(
+          'No standard games matched your username and filters. Try widening the date range or selecting more time controls.'
+        );
+      }
+      applyFetchedGames(fetched);
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Failed to fetch games.');
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
+  const handleLoadSampleGames = () => {
+    setFetchError(null);
+    setFilter((f) => ({
+      ...f,
+      username: SAMPLE_USERNAME,
+      timeControls: ['bullet', 'blitz', 'rapid'],
+      color: 'all',
+      dateFrom: '',
+      dateTo: '',
+    }));
+    applyFetchedGames(SAMPLE_GAMES);
+  };
+
+  const runAnalysisQueue = async (targets: GameRecord[], targetDepth: number) => {
+    if (targets.length === 0 || isAnalyzing) return;
+    cancelRef.current = false;
+    setIsAnalyzing(true);
+
+    const engine = getSharedEngine();
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (cancelRef.current) break;
+        const g = targets[i];
+        const opp = g.userColor === 'w' ? g.black.username : g.white.username;
+        setAnalysisProgress({
+          currentGameIndex: i + 1,
+          totalGames: targets.length,
+          currentGameTitle: `vs ${opp}`,
+          ply: 0,
+          totalPlies: g.moveCount * 2,
+        });
+
+        const result = await analyzeGame(
+          g,
+          engine,
+          targetDepth,
+          (p) => {
+            setAnalysisProgress({
+              currentGameIndex: i + 1,
+              totalGames: targets.length,
+              currentGameTitle: `vs ${opp}`,
+              ply: p.ply,
+              totalPlies: p.totalPlies,
+            });
+          },
+          () => cancelRef.current
+        );
+
+        saveCachedAnalysis(result);
+        setAnalyzedMap((prev) => ({ ...prev, [g.id]: result }));
+      }
+    } catch (err) {
+      if ((err as Error)?.message !== 'Analysis cancelled') {
+        setFetchError(
+          err instanceof Error ? err.message : 'Stockfish encountered an error.'
+        );
+      }
+    } finally {
+      setIsAnalyzing(false);
+      setAnalysisProgress(null);
+    }
+  };
+
+  const handleAnalyzeAll = () => {
+    const queue = games.filter((g) => !analyzedMap[g.id]);
+    void runAnalysisQueue(queue, depth);
+  };
+
+  const handleAnalyzeSingle = (game: GameRecord) => {
+    void runAnalysisQueue([game], depth);
+  };
+
+  const handleCancelAnalysis = () => {
+    cancelRef.current = true;
+    getSharedEngine().cancelAll();
+    setIsAnalyzing(false);
+    setAnalysisProgress(null);
+  };
+
+  const handleChangeDepth = (nextDepth: number) => {
+    setDepth(nextDepth);
+    // Load any cached analyses at the newly selected depth
+    const cached = loadAllCachedAnalyses(
+      games.map((g) => g.id),
+      nextDepth
+    );
+    setAnalyzedMap(cached);
+  };
+
+  const handleMarkSolved = (puzzleId: string) => {
+    setSolvedIds((prev) => {
+      const next = new Set(prev);
+      next.add(puzzleId);
+      saveSolvedPuzzleIds(next);
+      return next;
+    });
+  };
+
+  const selectedGame =
+    games.find((g) => g.id === selectedGameId) ?? games[0] ?? null;
+
+  const navItems: Array<{
+    id: TabId;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+  }> = [
+    {
+      id: 'games',
+      label: 'Games',
+      icon: <ListChecks className="h-4 w-4" />,
+      badge: games.length > 0 ? games.length : undefined,
+    },
+    {
+      id: 'review',
+      label: 'Board Review',
+      icon: <Gamepad2 className="h-4 w-4" />,
+    },
+    {
+      id: 'insights',
+      label: 'Insights & Openings',
+      icon: <BarChart3 className="h-4 w-4" />,
+      badge: insights.analyzedCount > 0 ? insights.analyzedCount : undefined,
+    },
+    {
+      id: 'practice',
+      label: 'Practice Mistakes',
+      icon: <Dumbbell className="h-4 w-4" />,
+      badge: insights.puzzles.length > 0 ? insights.puzzles.length : undefined,
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-stone-50 pb-20 sm:pb-10">
+      {/* Sticky Header */}
+      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-xs">
+              <Crown className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-extrabold tracking-tight text-stone-900 sm:text-lg">
+                ChessCoach
+              </h1>
+              <p className="hidden text-[11px] text-stone-500 sm:block">
+                Free browser Stockfish analysis · Learn from your own games
+              </p>
+            </div>
+          </div>
+
+          {/* Desktop Navigation */}
+          <nav className="hidden items-center gap-1 sm:flex" aria-label="Main navigation">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        active
+                          ? 'bg-emerald-800 text-emerald-100'
+                          : 'bg-stone-200 text-stone-700'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
+        {activeTab === 'games' && (
+          <GamesSection
+            filter={filter}
+            onChangeFilter={setFilter}
+            onFetchGames={handleFetchGames}
+            onLoadSampleGames={handleLoadSampleGames}
+            isFetching={isFetching}
+            fetchError={fetchError}
+            games={games}
+            analyzedMap={analyzedMap}
+            depth={depth}
+            onChangeDepth={handleChangeDepth}
+            isAnalyzing={isAnalyzing}
+            analysisProgress={analysisProgress}
+            onAnalyzeAll={handleAnalyzeAll}
+            onAnalyzeSingle={handleAnalyzeSingle}
+            onCancelAnalysis={handleCancelAnalysis}
+            onOpenReview={(id) => {
+              setSelectedGameId(id);
+              setActiveTab('review');
+            }}
+          />
+        )}
+
+        {activeTab === 'review' && (
+          <GameReviewView
+            games={games}
+            selectedGame={selectedGame}
+            analyzedMap={analyzedMap}
+            isAnalyzing={isAnalyzing}
+            onSelectGame={(id) => setSelectedGameId(id)}
+            onAnalyzeSingle={handleAnalyzeSingle}
+            onPracticeMistake={(puzzleId) => {
+              setPracticePuzzleId(puzzleId);
+              setActiveTab('practice');
+            }}
+            onBackToGames={() => setActiveTab('games')}
+          />
+        )}
+
+        {activeTab === 'insights' && (
+          <InsightsView
+            insights={insights}
+            totalGamesFetched={games.length}
+            isAnalyzing={isAnalyzing}
+            onAnalyzeAll={handleAnalyzeAll}
+            onOpenGame={(id) => {
+              setSelectedGameId(id);
+              setActiveTab('review');
+            }}
+            onStartPractice={() => {
+              setPracticePuzzleId(null);
+              setActiveTab('practice');
+            }}
+          />
+        )}
+
+        {activeTab === 'practice' && (
+          <PuzzleTrainerView
+            puzzles={insights.puzzles}
+            solvedIds={solvedIds}
+            onMarkSolved={handleMarkSolved}
+            initialPuzzleId={practicePuzzleId}
+            isAnalyzing={isAnalyzing}
+            onAnalyzeAll={handleAnalyzeAll}
+            onOpenGame={(id) => {
+              setSelectedGameId(id);
+              setActiveTab('review');
+            }}
+            totalGamesFetched={games.length}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-stone-200 bg-white/95 backdrop-blur-xs sm:hidden"
+      >
+        {navItems.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
+                active ? 'text-emerald-700' : 'text-stone-500'
+              }`}
+            >
+              {item.icon}
+              <span className="truncate px-1">{item.label.split(' ')[0]}</span>
+              {item.badge !== undefined && (
+                <span className="absolute top-1 right-3 rounded-full bg-stone-200 px-1 text-[9px] font-bold text-stone-700">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
+export default App;
