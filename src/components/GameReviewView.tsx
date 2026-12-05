@@ -76,6 +76,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [showBestArrow, setShowBestArrow] = useState(true);
   const [exploreEnabled, setExploreEnabled] = useState(true);
   const [variation, setVariation] = useState<VariationState | null>(null);
+  const [preselect, setPreselect] = useState<{ fen: string; square: Square } | null>(null);
   const activeGameIdRef = useRef<string | null>(null);
 
   const game = selectedGame ?? games[0] ?? null;
@@ -368,6 +369,28 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setVariation(null);
   };
 
+  // Tapping a piece of the side that just moved (e.g. your own piece right after
+  // your mistake) steps back one move and picks that piece up, so you can try
+  // a different move from the position before the mistake.
+  const handleOffTurnPiece = (sq: Square) => {
+    if (!exploreEnabled) return;
+    if (variation) {
+      if (variation.cursor === 0) return;
+      const prevFen =
+        variation.cursor === 1 ? variation.branchFen : variation.moves[variation.cursor - 2].fenAfter;
+      setPreselect({ fen: prevFen, square: sq });
+      setVariation(stepVariation(variation, 'prev'));
+      return;
+    }
+    if (safePly === 0) return;
+    const prevFen = safePly === 1 ? START_FEN : mainMovesRef[safePly - 2].fenAfter;
+    const lastMoveRef = mainMovesRef[safePly - 1];
+    // The piece that just moved now sits on the move's destination square: pick it up from where it came from.
+    const pickSquare = lastMoveRef && lastMoveRef.uci.slice(2, 4) === sq ? (lastMoveRef.uci.slice(0, 2) as Square) : sq;
+    setPreselect({ fen: prevFen, square: pickSquare });
+    setPly(safePly - 1);
+  };
+
   const jumpToMainPly = (targetPly: number) => {
     setVariation(null);
     setPly(targetPly);
@@ -499,6 +522,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 orientation={orientation}
                 interactive={exploreEnabled}
                 onUserMove={handleBoardMove}
+                onOffTurnPiece={handleOffTurnPiece}
+                preselect={preselect}
                 lastMove={lastMove}
                 arrows={arrows}
                 badge={badge}
@@ -817,6 +842,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <span className="text-xs text-stone-400">
                         Eval drop: -{(currentAnalyzedMove.cpLoss / 100).toFixed(2)} pawns
+                        {exploreEnabled && ' · Tap one of your pieces to try another move here'}
                       </span>
                       <button
                         type="button"
@@ -909,7 +935,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               </h4>
               {exploreEnabled && !variation && (
                 <span className="text-[11px] text-stone-400">
-                  Play on board to branch
+                  Tap any piece to explore
                 </span>
               )}
             </div>

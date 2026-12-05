@@ -23,6 +23,10 @@ interface ChessBoardProps {
   arrows?: BoardArrow[];
   highlightSquares?: Record<string, string>;
   badge?: BoardBadge | null;
+  /** Called when the user taps a piece whose side is NOT to move (e.g. their own piece right after their mistake). */
+  onOffTurnPiece?: (square: Square) => void;
+  /** Square to select automatically when the board shows this exact FEN. */
+  preselect?: { fen: string; square: Square } | null;
 }
 
 interface DragState {
@@ -85,6 +89,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   arrows = [],
   highlightSquares = {},
   badge = null,
+  onOffTurnPiece,
+  preselect = null,
 }) => {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef(false);
@@ -115,7 +121,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [prevFen, setPrevFen] = useState(fen);
   if (prevFen !== fen) {
     setPrevFen(fen);
-    setSelectedSquare(null);
+    setSelectedSquare(preselect && preselect.fen === fen ? preselect.square : null);
     setPendingPromotion(null);
     setDragState(null);
   }
@@ -225,6 +231,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const piece = chess.get(sq);
     if (piece && piece.color === chess.turn()) {
       setSelectedSquare((prev) => (prev === sq ? null : sq));
+    } else if (piece && onOffTurnPiece) {
+      setSelectedSquare(null);
+      onOffTurnPiece(sq);
     } else {
       setSelectedSquare(null);
     }
