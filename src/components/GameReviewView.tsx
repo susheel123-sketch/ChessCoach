@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Chess, type Color } from 'chess.js';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,16 +7,30 @@ import {
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Cpu,
   Dumbbell,
   Eye,
   EyeOff,
   FlipVertical,
+  GitBranch,
+  Loader2,
   SkipBack,
   SkipForward,
+  Undo2,
 } from 'lucide-react';
 import type { AnalyzedGame, AnalyzedMove, GameRecord } from '../types/chess';
-import { formatEval, uciToMoveObj } from '../analysis/chessHelpers';
+import { formatEval, uciToMoveObj, uciToSan } from '../analysis/chessHelpers';
+import {
+  START_FEN,
+  applyExploreMove,
+  applyVariationEval,
+  exitVariation,
+  stepVariation,
+  type MainLineMoveRef,
+  type VariationState,
+} from '../analysis/variationLogic';
+import { getSharedEngine } from '../engine/stockfishEngine';
 import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { CategoryBadge, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
@@ -25,6 +39,7 @@ interface GameReviewViewProps {
   games: GameRecord[];
   selectedGame: GameRecord | null;
   analyzedMap: Record<string, AnalyzedGame>;
+  depth: number;
   isAnalyzing: boolean;
   onSelectGame: (gameId: string) => void;
   onAnalyzeSingle: (game: GameRecord) => void;
@@ -37,6 +52,7 @@ interface UnanalyzedMoveItem {
   moveNumber: number;
   color: Color;
   san: string;
+  uci: string;
   from: string;
   to: string;
   fenBefore: string;
@@ -48,6 +64,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   games,
   selectedGame,
   analyzedMap,
+  depth,
   isAnalyzing,
   onSelectGame,
   onAnalyzeSingle,
@@ -57,17 +74,25 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [ply, setPly] = useState<number>(0); // 0 = startpos, 1..N = after move N
   const [flipped, setFlipped] = useState(false);
   const [showBestArrow, setShowBestArrow] = useState(true);
+  const [exploreEnabled, setExploreEnabled] = useState(true);
+  const [variation, setVariation] = useState<VariationState | null>(null);
+  const activeGameIdRef = useRef<string | null>(null);
 
   const game = selectedGame ?? games[0] ?? null;
   const analysis = game ? analyzedMap[game.id] ?? null : null;
 
-  // Reset ply when game changes
+  // Reset ply & variation when game changes
   const [prevGameId, setPrevGameId] = useState<string | null>(game?.id ?? null);
   if ((game?.id ?? null) !== prevGameId) {
     setPrevGameId(game?.id ?? null);
     setPly(0);
     setFlipped(false);
+    setVariation(null);
   }
+
+  useEffect(() => {
+    activeGameIdRef.current = game?.id ?? null;
+  }, [game?.id]);
 
   // Fallback PGN replay when game is not analyzed yet
   const fallbackMoves = useMemo<UnanalyzedMoveItem[]>(() => {
@@ -85,6 +110,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           moveNumber: Math.ceil((idx + 1) / 2),
           color: mv.color,
           san: mv.san,
+          uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
           from: mv.from,
           to: mv.to,
           fenBefore,
@@ -97,14 +123,70 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     }
   }, [game, analysis]);
 
+  const mainMovesRef = useMemo<MainLineMoveRef[]>(() => {
+    const src = analysis ? analysis.moves : fallbackMoves;
+    return src.map((m) => ({ uci: m.uci, fenAfter: m.fenAfter }));
+  }, [analysis, fallbackMoves]);
+
   const totalPlies = analysis ? analysis.moves.length : fallbackMoves.length;
   const safePly = Math.max(0, Math.min(ply, totalPlies));
 
-  // Keyboard navigation
+  const evaluateVariationFen = useCallback(
+    (fenAfter: string, gameIdSnapshot: string | null) => {
+      if (isAnalyzing) return;
+      const engine = getSharedEngine();
+      void engine
+        .evaluate(fenAfter, depth)
+        .then((res) => {
+          if (activeGameIdRef.current !== gameIdSnapshot) return;
+          const bestSan = res.bestMoveUci ? uciToSan(fenAfter, res.bestMoveUci) : null;
+          setVariation((prev) =>
+            prev
+              ? applyVariationEval(
+                  prev,
+                  fenAfter,
+                  res.eval,
+                  res.bestMoveUci || null,
+                  bestSan
+                )
+              : null
+          );
+        })
+        .catch(() => {
+          // Ignore cancelled/disposed engine searches
+        });
+    },
+    [depth, isAnalyzing]
+  );
+
+  // Keyboard navigation (steps through variation while inside it, otherwise main line)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if (variation) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setVariation((v) => (v ? stepVariation(v, 'prev') : null));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setVariation((v) => (v ? stepVariation(v, 'next') : null));
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          setVariation((v) => (v ? stepVariation(v, 'first') : null));
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          setVariation((v) => (v ? stepVariation(v, 'last') : null));
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          const res = exitVariation(variation);
+          setPly(res.branchPly);
+          setVariation(null);
+        }
+        return;
+      }
+
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setPly((p) => Math.max(0, p - 1));
@@ -121,7 +203,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [totalPlies]);
+  }, [totalPlies, variation]);
 
   if (!game) {
     return (
@@ -151,36 +233,77 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const currentFallbackMove: UnanalyzedMoveItem | null =
     !analysis && safePly > 0 ? fallbackMoves[safePly - 1] : null;
 
-  const currentFen = currentAnalyzedMove
+  const mainFen = currentAnalyzedMove
     ? currentAnalyzedMove.fenAfter
     : currentFallbackMove
     ? currentFallbackMove.fenAfter
-    : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    : START_FEN;
 
-  const lastMove = currentAnalyzedMove
+  const mainLastMove = currentAnalyzedMove
     ? { from: currentAnalyzedMove.from, to: currentAnalyzedMove.to }
     : currentFallbackMove
     ? { from: currentFallbackMove.from, to: currentFallbackMove.to }
     : null;
 
-  const currentEval = currentAnalyzedMove
+  const mainEval = currentAnalyzedMove
     ? currentAnalyzedMove.evalAfter
     : analysis && analysis.moves.length > 0
     ? analysis.moves[0].evalBefore
-    : { cp: 20, mate: null };
+    : null;
+
+  // Determine current variation move (if inside variation and cursor > 0)
+  const currentVarMove =
+    variation && variation.cursor > 0 ? variation.moves[variation.cursor - 1] : null;
+
+  const currentFen = variation
+    ? currentVarMove
+      ? currentVarMove.fenAfter
+      : variation.branchFen
+    : mainFen;
+
+  const lastMove = variation
+    ? currentVarMove
+      ? { from: currentVarMove.from, to: currentVarMove.to }
+      : variation.branchPly > 0 && (analysis ? analysis.moves[variation.branchPly - 1] : fallbackMoves[variation.branchPly - 1])
+      ? {
+          from: (analysis ? analysis.moves[variation.branchPly - 1] : fallbackMoves[variation.branchPly - 1]).from,
+          to: (analysis ? analysis.moves[variation.branchPly - 1] : fallbackMoves[variation.branchPly - 1]).to,
+        }
+      : null
+    : mainLastMove;
+
+  const currentEval = variation
+    ? currentVarMove
+      ? currentVarMove.evalAfter ?? variation.branchEval
+      : variation.branchEval
+    : mainEval;
 
   // Build mistake indices (user mistakes only)
   const userMistakes = analysis
     ? analysis.moves.filter((m) => m.isUserMove && m.severity !== null)
     : [];
 
-  const prevMistake = [...userMistakes].reverse().find((m) => m.ply < safePly) ?? null;
-  const nextMistake = userMistakes.find((m) => m.ply > safePly) ?? null;
+  const activeMainPlyForMistakes = variation ? variation.branchPly : safePly;
+  const prevMistake =
+    [...userMistakes].reverse().find((m) => m.ply < activeMainPlyForMistakes) ?? null;
+  const nextMistake =
+    userMistakes.find((m) => m.ply > activeMainPlyForMistakes) ?? null;
 
-  // Build arrows & board badge when viewing a user mistake
+  // Build arrows & board badge
   const arrows: BoardArrow[] = [];
   let badge: BoardBadge | null = null;
-  if (currentAnalyzedMove && currentAnalyzedMove.severity) {
+
+  if (variation) {
+    const activeBestUci = currentVarMove
+      ? currentVarMove.bestMoveUci
+      : variation.branchBestMoveUci;
+    if (showBestArrow && activeBestUci) {
+      const bestObj = uciToMoveObj(activeBestUci);
+      if (bestObj) {
+        arrows.push({ from: bestObj.from, to: bestObj.to, color: 'green' });
+      }
+    }
+  } else if (currentAnalyzedMove && currentAnalyzedMove.severity) {
     const style = SEVERITY_STYLES[currentAnalyzedMove.severity];
     badge = {
       square: currentAnalyzedMove.to,
@@ -195,7 +318,62 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     }
   }
 
-  // Group moves into pairs for 2-column notation
+  const handleBoardMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
+    if (!exploreEnabled) return;
+
+    // Best move info at current branch position (if analyzed)
+    let branchBestMoveUci: string | null = null;
+    let branchBestMoveSan: string | null = null;
+    if (!variation && analysis) {
+      const nextMainAnalyzed = analysis.moves[safePly];
+      if (nextMainAnalyzed) {
+        branchBestMoveUci = nextMainAnalyzed.bestMoveUci || null;
+        branchBestMoveSan = nextMainAnalyzed.bestMoveSan || null;
+      }
+    }
+
+    const res = applyExploreMove({
+      mainMoves: mainMovesRef,
+      mainPly: safePly,
+      variation,
+      from,
+      to,
+      promotion,
+      branchEval: mainEval,
+      branchBestMoveUci,
+      branchBestMoveSan,
+    });
+
+    if (res.kind === 'illegal') return;
+
+    if (res.kind === 'advance_main') {
+      setVariation(null);
+      setPly(res.nextPly);
+      return;
+    }
+
+    setVariation(res.variation);
+    if (res.needsEvalForMoveIndex !== null) {
+      const targetMove = res.variation.moves[res.needsEvalForMoveIndex];
+      if (targetMove) {
+        evaluateVariationFen(targetMove.fenAfter, game.id);
+      }
+    }
+  };
+
+  const handleBackToGame = () => {
+    if (!variation) return;
+    const res = exitVariation(variation);
+    setPly(res.branchPly);
+    setVariation(null);
+  };
+
+  const jumpToMainPly = (targetPly: number) => {
+    setVariation(null);
+    setPly(targetPly);
+  };
+
+  // Group main moves into pairs for 2-column notation
   const moveRows: Array<{
     moveNumber: number;
     white?: AnalyzedMove | UnanalyzedMoveItem;
@@ -211,15 +389,26 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     });
   }
 
+  const canStepFirst = variation ? variation.cursor > 0 : safePly > 0;
+  const canStepPrev = variation ? variation.cursor > 0 : safePly > 0;
+  const canStepNext = variation
+    ? variation.cursor < variation.moves.length
+    : safePly < totalPlies;
+  const canStepLast = variation
+    ? variation.cursor < variation.moves.length
+    : safePly < totalPlies;
+
+  const showEvalBar = Boolean(analysis || variation);
+
   return (
     <div className="space-y-4">
       {/* Top Game Switcher Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-xs sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={onBackToGames}
-            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Games
@@ -228,7 +417,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             aria-label="Select game to review"
             value={game.id}
             onChange={(e) => onSelectGame(e.target.value)}
-            className="max-w-[240px] truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 sm:max-w-sm"
+            className="min-w-0 flex-1 truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 sm:max-w-sm"
           >
             {games.map((g) => {
               const opp = g.userColor === 'w' ? g.black.username : g.white.username;
@@ -243,7 +432,22 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setExploreEnabled((v) => !v)}
+            aria-pressed={exploreEnabled}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+              exploreEnabled
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                : 'border-stone-200 bg-stone-50 text-stone-600'
+            }`}
+            title="Play your own moves on the board to explore variations"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            <span>Explore: {exploreEnabled ? 'On' : 'Off'}</span>
+          </button>
+
           {!analysis && (
             <button
               type="button"
@@ -268,31 +472,33 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         {/* Left: Board + Eval + Controls */}
         <div className="space-y-3 lg:col-span-6">
           {/* Opponent banner */}
-          <div className="flex items-center justify-between px-1 text-xs font-semibold text-stone-700">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold text-stone-700">
+            <div className="flex min-w-0 items-center gap-2">
               <span
-                className={`h-3 w-3 rounded-full border border-stone-400 ${
+                className={`h-3 w-3 shrink-0 rounded-full border border-stone-400 ${
                   orientation === 'w' ? 'bg-stone-900' : 'bg-white'
                 }`}
               />
-              <span>
+              <span className="truncate">
                 {orientation === 'w' ? game.black.username : game.white.username}
                 {(orientation === 'w' ? game.black.rating : game.white.rating)
                   ? ` (${orientation === 'w' ? game.black.rating : game.white.rating})`
                   : ''}
               </span>
             </div>
-            <span className="text-stone-400">{game.openingName}</span>
+            <span className="truncate text-stone-400">{game.openingName}</span>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
-            {analysis && (
+            {showEvalBar && (
               <EvalBar evalData={currentEval} orientation={orientation} />
             )}
             <div className="mx-auto w-full max-w-[500px] flex-1">
               <ChessBoard
                 fen={currentFen}
                 orientation={orientation}
+                interactive={exploreEnabled}
+                onUserMove={handleBoardMove}
                 lastMove={lastMove}
                 arrows={arrows}
                 badge={badge}
@@ -301,33 +507,39 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
 
           {/* User banner */}
-          <div className="flex items-center justify-between px-1 text-xs font-semibold text-stone-700">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold text-stone-700">
+            <div className="flex min-w-0 items-center gap-2">
               <span
-                className={`h-3 w-3 rounded-full border border-stone-400 ${
+                className={`h-3 w-3 shrink-0 rounded-full border border-stone-400 ${
                   orientation === 'w' ? 'bg-white' : 'bg-stone-900'
                 }`}
               />
-              <span>
+              <span className="truncate">
                 {orientation === 'w' ? game.white.username : game.black.username}
                 {(orientation === 'w' ? game.white.rating : game.black.rating)
                   ? ` (${orientation === 'w' ? game.white.rating : game.black.rating})`
                   : ''}
               </span>
             </div>
-            <span className="text-stone-400">
-              Move {safePly} / {totalPlies}
+            <span className="shrink-0 text-stone-400">
+              {variation
+                ? `Your line · ${variation.cursor}/${variation.moves.length}`
+                : `Move ${safePly} / ${totalPlies}`}
             </span>
           </div>
 
-          {/* Playback & Mistake Jump Controls */}
+          {/* Playback & Explore / Mistake Jump Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white p-2.5 shadow-xs">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 aria-label="First move"
-                onClick={() => setPly(0)}
-                disabled={safePly === 0}
+                onClick={() =>
+                  variation
+                    ? setVariation((v) => (v ? stepVariation(v, 'first') : null))
+                    : setPly(0)
+                }
+                disabled={!canStepFirst}
                 className="rounded-lg p-2 text-stone-700 hover:bg-stone-100 disabled:opacity-30"
               >
                 <ChevronFirst className="h-4 w-4" />
@@ -335,8 +547,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <button
                 type="button"
                 aria-label="Previous move"
-                onClick={() => setPly((p) => Math.max(0, p - 1))}
-                disabled={safePly === 0}
+                onClick={() =>
+                  variation
+                    ? setVariation((v) => (v ? stepVariation(v, 'prev') : null))
+                    : setPly((p) => Math.max(0, p - 1))
+                }
+                disabled={!canStepPrev}
                 className="rounded-lg p-2 text-stone-700 hover:bg-stone-100 disabled:opacity-30"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -344,8 +560,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <button
                 type="button"
                 aria-label="Next move"
-                onClick={() => setPly((p) => Math.min(totalPlies, p + 1))}
-                disabled={safePly >= totalPlies}
+                onClick={() =>
+                  variation
+                    ? setVariation((v) => (v ? stepVariation(v, 'next') : null))
+                    : setPly((p) => Math.min(totalPlies, p + 1))
+                }
+                disabled={!canStepNext}
                 className="rounded-lg p-2 text-stone-700 hover:bg-stone-100 disabled:opacity-30"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -353,8 +573,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <button
                 type="button"
                 aria-label="Last move"
-                onClick={() => setPly(totalPlies)}
-                disabled={safePly >= totalPlies}
+                onClick={() =>
+                  variation
+                    ? setVariation((v) => (v ? stepVariation(v, 'last') : null))
+                    : setPly(totalPlies)
+                }
+                disabled={!canStepLast}
                 className="rounded-lg p-2 text-stone-700 hover:bg-stone-100 disabled:opacity-30"
               >
                 <ChevronLast className="h-4 w-4" />
@@ -370,43 +594,148 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               </button>
             </div>
 
-            {analysis && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!prevMistake}
-                  onClick={() => prevMistake && setPly(prevMistake.ply)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-35"
-                >
-                  <SkipBack className="h-3.5 w-3.5" />
-                  Prev Mistake
-                </button>
-                <button
-                  type="button"
-                  disabled={!nextMistake}
-                  onClick={() => nextMistake && setPly(nextMistake.ply)}
-                  className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-35"
-                >
-                  Next Mistake
-                  <SkipForward className="h-3.5 w-3.5" />
-                </button>
-              </div>
+            {variation ? (
+              <button
+                type="button"
+                onClick={handleBackToGame}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Back to game
+              </button>
+            ) : (
+              analysis && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!prevMistake}
+                    onClick={() => prevMistake && jumpToMainPly(prevMistake.ply)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-35"
+                  >
+                    <SkipBack className="h-3.5 w-3.5" />
+                    Prev Mistake
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nextMistake}
+                    onClick={() => nextMistake && jumpToMainPly(nextMistake.ply)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-35"
+                  >
+                    Next Mistake
+                    <SkipForward className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )
             )}
           </div>
         </div>
 
-        {/* Right: Coach Mistake Card + Jump Pills + Move List */}
+        {/* Right: Coach Mistake Card + Jump Pills + Move List + Your Line */}
         <div className="flex flex-col gap-4 lg:col-span-6">
-          {/* Coach Feedback Card */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            {!analysis ? (
+          {/* Coach / Explore Feedback Card */}
+          <div
+            className={`rounded-2xl border p-4 shadow-xs ${
+              variation
+                ? 'border-indigo-200 bg-indigo-50/50'
+                : 'border-stone-200 bg-white'
+            }`}
+          >
+            {variation ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                      <GitBranch className="h-3 w-3" />
+                      Explore mode · Your line
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBestArrow((s) => !s)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                    >
+                      {showBestArrow ? (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" /> Hide arrow
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3.5 w-3.5" /> Show best arrow
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleBackToGame}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Back to game
+                  </button>
+                </div>
+
+                {currentVarMove ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl border border-indigo-200 bg-white p-2.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+                        You explored
+                      </span>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                        <span className="text-base font-bold text-stone-900">
+                          {currentVarMove.moveNumber}
+                          {currentVarMove.color === 'w' ? '.' : '...'} {currentVarMove.san}
+                        </span>
+                        <span className="text-xs font-semibold tabular-nums text-indigo-700">
+                          {currentVarMove.isEvaluating ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              Eval...
+                            </span>
+                          ) : currentVarMove.evalAfter ? (
+                            formatEval(currentVarMove.evalAfter)
+                          ) : (
+                            '—'
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                        Stockfish best reply
+                      </span>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                        <span className="text-base font-bold text-emerald-950">
+                          {currentVarMove.isEvaluating
+                            ? '...'
+                            : currentVarMove.bestMoveSan ?? '—'}
+                        </span>
+                        <span className="text-[11px] font-medium text-emerald-700">
+                          Depth {depth}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-indigo-900">
+                    Standing at the branch point (move {variation.branchPly}). Use the{' '}
+                    <strong>→</strong> key or make a move on the board to continue your line.
+                  </p>
+                )}
+
+                <p className="text-xs text-stone-600">
+                  Drag or tap pieces to keep exploring, use arrow keys to step through your line, or click <strong>Back to game</strong> to return to move {variation.branchPly}.
+                </p>
+              </div>
+            ) : !analysis ? (
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-stone-900">
                     Game not analyzed yet
                   </h3>
                   <p className="mt-1 text-xs text-stone-500">
-                    Run Stockfish in your browser to label inaccuracies, mistakes, and blunders with plain-English explanations.
+                    Run Stockfish in your browser for full-game mistake coaching, or drag/tap any piece on the board to explore variations live.
                   </p>
                 </div>
                 <button
@@ -485,7 +814,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 {currentAnalyzedMove.isUserMove &&
                   currentAnalyzedMove.bestMoveUci &&
                   currentAnalyzedMove.bestMoveUci !== currentAnalyzedMove.uci && (
-                    <div className="flex items-center justify-between pt-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <span className="text-xs text-stone-400">
                         Eval drop: -{(currentAnalyzedMove.cpLoss / 100).toFixed(2)} pawns
                       </span>
@@ -514,13 +843,15 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                   </span>
                   <p className="mt-0.5 text-xs text-stone-500">
                     {currentAnalyzedMove
-                      ? 'Solid move — no significant evaluation drop.'
-                      : 'Step forward or click any mistake below to inspect what went wrong.'}
+                      ? 'Solid move — drag or tap pieces on the board to try an alternative line.'
+                      : 'Step forward, jump to a mistake, or play moves on the board to explore.'}
                   </p>
                 </div>
-                <span className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-bold tabular-nums text-stone-700">
-                  Eval {formatEval(currentEval)}
-                </span>
+                {currentEval && (
+                  <span className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-bold tabular-nums text-stone-700">
+                    Eval {formatEval(currentEval)}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -544,12 +875,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {userMistakes.map((m) => {
                     const style = SEVERITY_STYLES[m.severity!];
-                    const active = safePly === m.ply;
+                    const active = !variation && safePly === m.ply;
                     return (
                       <button
                         key={m.ply}
                         type="button"
-                        onClick={() => setPly(m.ply)}
+                        onClick={() => jumpToMainPly(m.ply)}
                         className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                           active
                             ? 'ring-2 ring-stone-900 ring-offset-1 ' + style.pillClass
@@ -570,12 +901,19 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             </div>
           )}
 
-          {/* Move List */}
+          {/* Main Move List */}
           <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-stone-600">
-              Moves
-            </h4>
-            <div className="thin-scrollbar max-h-64 overflow-y-auto pr-1">
+            <div className="mb-2 flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-stone-600">
+                Moves
+              </h4>
+              {exploreEnabled && !variation && (
+                <span className="text-[11px] text-stone-400">
+                  Play on board to branch
+                </span>
+              )}
+            </div>
+            <div className="thin-scrollbar max-h-60 overflow-y-auto pr-1">
               <div className="grid grid-cols-[2.2rem_1fr_1fr] gap-y-1 text-xs">
                 {moveRows.map((row) => (
                   <React.Fragment key={row.moveNumber}>
@@ -585,17 +923,21 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     {[row.white, row.black].map((mv, idx) => {
                       if (!mv) return <div key={idx} />;
                       const sev = 'severity' in mv ? (mv as AnalyzedMove).severity : null;
-                      const active = safePly === mv.ply;
+                      const active = !variation && safePly === mv.ply;
+                      const isBranchOrigin =
+                        variation !== null && variation.branchPly === mv.ply;
                       const sym = sev ? SEVERITY_STYLES[sev].symbol : '';
 
                       return (
                         <button
                           key={mv.ply}
                           type="button"
-                          onClick={() => setPly(mv.ply)}
+                          onClick={() => jumpToMainPly(mv.ply)}
                           className={`flex items-center justify-between rounded-md px-2 py-1 text-left font-medium transition ${
                             active
                               ? 'bg-emerald-700 font-bold text-white'
+                              : isBranchOrigin
+                              ? 'bg-indigo-100 font-bold text-indigo-900 ring-1 ring-indigo-300'
                               : mv.isUserMove && sev === 'blunder'
                               ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
                               : mv.isUserMove && sev === 'mistake'
@@ -623,6 +965,87 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Side Variation ("Your line") */}
+          {variation && (
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-xs">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-800">
+                  <GitBranch className="h-3.5 w-3.5" />
+                  Your line
+                  <span className="font-medium normal-case text-indigo-600">
+                    {(() => {
+                      if (variation.branchPly === 0) return '(from start)';
+                      const bm = (analysis ? analysis.moves : fallbackMoves)[
+                        variation.branchPly - 1
+                      ];
+                      return bm
+                        ? `(after ${bm.moveNumber}${bm.color === 'w' ? '.' : '...'} ${bm.san})`
+                        : `(after ply ${variation.branchPly})`;
+                    })()}
+                  </span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={handleBackToGame}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  Back to game
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVariation((v) => (v ? stepVariation(v, 'first') : null))
+                  }
+                  className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                    variation.cursor === 0
+                      ? 'border-indigo-700 bg-indigo-700 text-white'
+                      : 'border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-100'
+                  }`}
+                >
+                  Branch point
+                </button>
+
+                {variation.moves.map((mv, idx) => {
+                  const active = variation.cursor === idx + 1;
+                  return (
+                    <button
+                      key={`${mv.plyIndex}-${mv.uci}`}
+                      type="button"
+                      onClick={() =>
+                        setVariation((v) => (v ? { ...v, cursor: idx + 1 } : null))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        active
+                          ? 'border-indigo-700 bg-indigo-700 text-white shadow-xs'
+                          : 'border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-100'
+                      }`}
+                    >
+                      <span>
+                        {mv.moveNumber}
+                        {mv.color === 'w' ? '.' : '...'} {mv.san}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold tabular-nums ${
+                          active ? 'text-indigo-100' : 'text-indigo-500'
+                        }`}
+                      >
+                        {mv.isEvaluating
+                          ? '...'
+                          : mv.evalAfter
+                          ? formatEval(mv.evalAfter)
+                          : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

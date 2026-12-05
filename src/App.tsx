@@ -311,6 +311,7 @@ export function App() {
             games={games}
             selectedGame={selectedGame}
             analyzedMap={analyzedMap}
+            depth={depth}
             isAnalyzing={isAnalyzing}
             onSelectGame={(id) => setSelectedGameId(id)}
             onAnalyzeSingle={handleAnalyzeSingle}
