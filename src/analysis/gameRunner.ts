@@ -17,6 +17,7 @@ import {
   uciToSan,
 } from './chessHelpers';
 import { EXPLANATION_VERSION, classifySeverity, explainMistake } from './mistakeAnalyzer';
+import { labelMoves } from './moveQuality';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -175,7 +176,7 @@ export async function analyzeGame(
     analyzedAt: Date.now(),
     explainVersion: EXPLANATION_VERSION,
     depth,
-    moves,
+    moves: labelMoves(moves),
     accuracy,
     counts,
   };

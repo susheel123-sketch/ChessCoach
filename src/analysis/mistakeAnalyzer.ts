@@ -1,12 +1,13 @@
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { AnalyzedGame, EngineEval, MistakeCategory, MistakeSeverity } from '../types/chess';
 import { PIECE_NAMES, PIECE_VALUES, materialScoreFor, uciToMoveObj } from './chessHelpers';
+import { labelMoves } from './moveQuality';
 
 /**
  * Bump this whenever the explanation rules change. Saved analyses with an older
  * version get their explanations regenerated on load (no engine needed).
  */
-export const EXPLANATION_VERSION = 3;
+export const EXPLANATION_VERSION = 4;
 
 export interface MistakeAssessment {
   severity: MistakeSeverity | null;
@@ -137,7 +138,7 @@ function describeGain(gain: number): string {
 }
 
 /** Is the piece on `sq` (owned by `owner`) safe from being won by capture? */
-function isSafeFromCapture(chess: Chess, sq: Square, owner: Color): boolean {
+export function isSafeFromCapture(chess: Chess, sq: Square, owner: Color): boolean {
   const piece = chess.get(sq);
   if (!piece) return true;
   const enemy = getOpponent(owner);
@@ -559,7 +560,7 @@ export function refreshExplanations(analysis: AnalyzedGame): AnalyzedGame {
   return {
     ...analysis,
     explainVersion: EXPLANATION_VERSION,
-    moves: analysis.moves.map((m) => {
+    moves: labelMoves(analysis.moves.map((m) => {
       if (!m.severity) return m;
       try {
         const { category, reason } = explainMistake({
@@ -582,6 +583,6 @@ export function refreshExplanations(analysis: AnalyzedGame): AnalyzedGame {
       } catch {
         return m;
       }
-    }),
+    })),
   };
 }
