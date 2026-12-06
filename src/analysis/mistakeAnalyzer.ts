@@ -1,6 +1,12 @@
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
-import type { EngineEval, MistakeCategory, MistakeSeverity } from '../types/chess';
+import type { AnalyzedGame, EngineEval, MistakeCategory, MistakeSeverity } from '../types/chess';
 import { PIECE_NAMES, PIECE_VALUES, materialScoreFor, uciToMoveObj } from './chessHelpers';
+
+/**
+ * Bump this whenever the explanation rules change. Saved analyses with an older
+ * version get their explanations regenerated on load (no engine needed).
+ */
+export const EXPLANATION_VERSION = 2;
 
 export interface MistakeAssessment {
   severity: MistakeSeverity | null;
@@ -53,123 +59,173 @@ function getOpponent(c: Color): Color {
   return c === 'w' ? 'b' : 'w';
 }
 
-function listAttackedEnemyPieces(
-  chess: Chess,
-  attackerSquare: Square,
+/*
+ * How the explanations stay honest
+ * --------------------------------
+ * Every tactical claim (fork, pin, hanging piece, winning material) is only made
+ * when Stockfish's own line confirms it: we replay the engine's moves and check
+ * that material really changes hands. If nothing is confirmed, the reason falls
+ * back to plain facts (the evaluation before and after) instead of a guess.
+ */
+
+/** Minimum confirmed material gain (in pawns) before we call something a tactic. */
+const MIN_TACTIC_GAIN = 2;
+
+/** Words for "you" vs "your opponent", so opponent mistakes are described from the right side. */
+interface Voice {
+  Subj: string; // "You" / "Your opponent"
+  poss: string; // "your" / "their"
+  enemyPoss: string; // "their" / "your"
+  enemy: string; // "your opponent" / "you"
+}
+const USER_VOICE: Voice = { Subj: 'You', poss: 'your', enemyPoss: 'their', enemy: 'your opponent' };
+const OPPONENT_VOICE: Voice = { Subj: 'Your opponent', poss: 'their', enemyPoss: 'your', enemy: 'you' };
+
+function safeMove(fen: string, uci: string | null | undefined): Move | null {
+  if (!uci) return null;
+  const obj = uciToMoveObj(uci);
+  if (!obj) return null;
+  try {
+    return new Chess(fen).move(obj);
+  } catch {
+    return null;
+  }
+}
+
+function materialDiff(chess: Chess, color: Color): number {
+  return materialScoreFor(chess, color) - materialScoreFor(chess, getOpponent(color));
+}
+
+/**
+ * Net material `beneficiary` gains by playing `line` from `startFen`.
+ * If we stop early (maxPlies), we stop right after the OTHER side's move, so we
+ * never count a capture before the recapture has had a chance to happen.
+ */
+export function confirmedGain(startFen: string, line: string[], beneficiary: Color, maxPlies: number): number {
+  let sim: Chess;
+  try {
+    sim = new Chess(startFen);
+  } catch {
+    return 0;
+  }
+  const start = materialDiff(sim, beneficiary);
+  let lastSafe = start;
+  let played = 0;
+  for (const uci of line.slice(0, maxPlies)) {
+    const obj = uciToMoveObj(uci);
+    if (!obj) break;
+    let mv: Move;
+    try {
+      mv = sim.move(obj);
+    } catch {
+      break;
+    }
+    played++;
+    if (mv.color !== beneficiary || sim.isCheckmate()) lastSafe = materialDiff(sim, beneficiary);
+  }
+  const lineEnded = played === line.length || played < Math.min(line.length, maxPlies);
+  const end = lineEnded ? materialDiff(sim, beneficiary) : lastSafe;
+  return end - start;
+}
+
+function describeGain(gain: number): string {
+  if (gain >= 8) return 'the queen (or as much material)';
+  if (gain >= 4.5) return 'a rook’s worth of material';
+  if (gain >= 3) return 'a piece';
+  if (gain >= 2) return 'the exchange (about 2 pawns)';
+  return 'material';
+}
+
+/** Is the piece on `sq` (owned by `owner`) safe from being won by capture? */
+function isSafeFromCapture(chess: Chess, sq: Square, owner: Color): boolean {
+  const piece = chess.get(sq);
+  if (!piece) return true;
+  const enemy = getOpponent(owner);
+  const attackers = chess.attackers(sq, enemy);
+  if (attackers.length === 0) return true;
+  const defended = chess.attackers(sq, owner).length > 0;
+  if (!defended) return false;
+  // Defended: only unsafe if a cheaper enemy piece (not the king) can take it.
+  return !attackers.some((a) => {
+    const p = chess.get(a);
+    return p && p.type !== 'k' && PIECE_VALUES[p.type] < PIECE_VALUES[piece.type];
+  });
+}
+
+/**
+ * A real fork: after the move, the piece attacks two or more targets that can
+ * each be won (the king, a more valuable piece, or an undefended non-pawn),
+ * and the forking piece itself can't simply be taken.
+ */
+function findFork(
+  fenBefore: string,
+  moveUci: string,
   attackerColor: Color
-): Array<{ square: Square; type: PieceSymbol }> {
+): { pieceName: string; targetNames: string[]; square: Square } | null {
+  const obj = uciToMoveObj(moveUci);
+  if (!obj) return null;
+  let sim: Chess;
+  let mv: Move;
+  try {
+    sim = new Chess(fenBefore);
+    mv = sim.move(obj);
+  } catch {
+    return null;
+  }
   const enemy = getOpponent(attackerColor);
-  const targets: Array<{ square: Square; type: PieceSymbol }> = [];
-  for (const row of chess.board()) {
+  if (!isSafeFromCapture(sim, mv.to, attackerColor)) return null;
+
+  const forkerValue = PIECE_VALUES[mv.piece];
+  const targets: PieceSymbol[] = [];
+  for (const row of sim.board()) {
     for (const cell of row) {
       if (!cell || cell.color !== enemy) continue;
-      const attackers = chess.attackers(cell.square, attackerColor);
-      if (attackers.includes(attackerSquare)) {
-        targets.push({ square: cell.square, type: cell.type });
-      }
+      if (!sim.attackers(cell.square, attackerColor).includes(mv.to)) continue;
+      const winnable =
+        cell.type === 'k' ||
+        PIECE_VALUES[cell.type] > forkerValue ||
+        (cell.type !== 'p' && sim.attackers(cell.square, enemy).length === 0);
+      if (winnable) targets.push(cell.type);
     }
   }
-  return targets;
+  if (targets.length < 2) return null;
+  targets.sort((a, b) => PIECE_VALUES[b] - PIECE_VALUES[a]);
+  return {
+    pieceName: PIECE_NAMES[mv.piece],
+    targetNames: targets.slice(0, 2).map((t) => PIECE_NAMES[t]),
+    square: mv.to,
+  };
 }
 
-function isForkMove(chessBefore: Chess, moveUci: string, moverColor: Color): {
-  isFork: boolean;
-  pieceName: string;
-  targetNames: string[];
-  targetSquare: Square | null;
-} {
-  const moveObj = uciToMoveObj(moveUci);
-  if (!moveObj) return { isFork: false, pieceName: '', targetNames: [], targetSquare: null };
-  try {
-    const sim = new Chess(chessBefore.fen());
-    const mv = sim.move(moveObj);
-    const attacked = listAttackedEnemyPieces(sim, mv.to, moverColor);
-    const moverValue = PIECE_VALUES[mv.piece];
-
-    // Valuable or undefended targets (exclude trivial pawn-only attacks unless king/queen/rook involved)
-    const seriousTargets = attacked.filter((t) => {
-      if (t.type === 'k' || t.type === 'q' || t.type === 'r') return true;
-      if (PIECE_VALUES[t.type] > moverValue) return true;
-      const defended = sim.isAttacked(t.square, getOpponent(moverColor));
-      return t.type !== 'p' && !defended;
-    });
-
-    if (seriousTargets.length >= 2) {
-      const names = seriousTargets.slice(0, 2).map((t) => PIECE_NAMES[t.type]);
-      return {
-        isFork: true,
-        pieceName: PIECE_NAMES[mv.piece],
-        targetNames: names,
-        targetSquare: mv.to,
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return { isFork: false, pieceName: '', targetNames: [], targetSquare: null };
-}
-
-function isBackRankMateThreat(chessAfter: Chess, defenderColor: Color): boolean {
-  const kings = chessAfter.findPiece({ type: 'k', color: defenderColor });
-  if (kings.length === 0) return false;
-  const kingSq = kings[0];
-  const backRank = defenderColor === 'w' ? '1' : '8';
-  if (kingSq[1] !== backRank) return false;
-  const escapeRank = defenderColor === 'w' ? '2' : '7';
-  const fileIdx = 'abcdefgh'.indexOf(kingSq[0]);
-  let blockedFront = 0;
-  let totalFront = 0;
-  for (let df = -1; df <= 1; df++) {
-    const f = fileIdx + df;
-    if (f < 0 || f > 7) continue;
-    totalFront += 1;
-    const sq = `${'abcdefgh'[f]}${escapeRank}` as Square;
-    const piece = chessAfter.get(sq);
-    if (piece && piece.color === defenderColor && piece.type === 'p') {
-      blockedFront += 1;
-    }
-  }
-  return totalFront > 0 && blockedFront >= totalFront - 0;
-}
-
-function detectPinInPv(
+/** After a slider moves to `pinnerSquare`, does it pin an enemy piece to a more valuable one behind it? */
+function findPin(
   chessAfterMove: Chess,
   pinnerSquare: Square,
   pinnerColor: Color
-): { isPin: boolean; pinnedType: PieceSymbol | null; behindType: PieceSymbol | null } {
+): { pinnedType: PieceSymbol; behindType: PieceSymbol } | null {
   const pinner = chessAfterMove.get(pinnerSquare);
-  if (!pinner || (pinner.type !== 'b' && pinner.type !== 'r' && pinner.type !== 'q')) {
-    return { isPin: false, pinnedType: null, behindType: null };
-  }
+  if (!pinner || (pinner.type !== 'b' && pinner.type !== 'r' && pinner.type !== 'q')) return null;
   const enemy = getOpponent(pinnerColor);
   const dirs: Array<[number, number]> = [];
-  if (pinner.type === 'r' || pinner.type === 'q') {
-    dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
-  }
-  if (pinner.type === 'b' || pinner.type === 'q') {
-    dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
-  }
+  if (pinner.type !== 'b') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+  if (pinner.type !== 'r') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
 
   const startFile = 'abcdefgh'.indexOf(pinnerSquare[0]);
   const startRank = Number(pinnerSquare[1]);
-
   for (const [df, dr] of dirs) {
     let f = startFile + df;
     let r = startRank + dr;
-    let firstEnemy: { type: PieceSymbol; square: Square } | null = null;
+    let first: PieceSymbol | null = null;
     while (f >= 0 && f < 8 && r >= 1 && r <= 8) {
-      const sq = `${'abcdefgh'[f]}${r}` as Square;
-      const cell = chessAfterMove.get(sq);
+      const cell = chessAfterMove.get(`${'abcdefgh'[f]}${r}` as Square);
       if (cell) {
         if (cell.color !== enemy) break;
-        if (!firstEnemy) {
-          firstEnemy = { type: cell.type, square: sq };
+        if (!first) {
+          if (cell.type === 'k') break;
+          first = cell.type;
         } else {
-          if (
-            (cell.type === 'k' || cell.type === 'q' || PIECE_VALUES[cell.type] > PIECE_VALUES[firstEnemy.type]) &&
-            firstEnemy.type !== 'k'
-          ) {
-            return { isPin: true, pinnedType: firstEnemy.type, behindType: cell.type };
+          if (cell.type === 'k' || PIECE_VALUES[cell.type] > PIECE_VALUES[first]) {
+            return { pinnedType: first, behindType: cell.type };
           }
           break;
         }
@@ -178,30 +234,41 @@ function detectPinInPv(
       r += dr;
     }
   }
-
-  return { isPin: false, pinnedType: null, behindType: null };
+  return null;
 }
 
-function simulatePvMaterialSwing(
-  startFen: string,
-  pvUci: string[],
-  beneficiary: Color,
-  maxPlies = 4
-): number {
-  const sim = new Chess(startFen);
-  const startDiff = materialScoreFor(sim, beneficiary) - materialScoreFor(sim, getOpponent(beneficiary));
-  const limit = Math.min(pvUci.length, maxPlies);
-  for (let i = 0; i < limit; i++) {
-    const mvObj = uciToMoveObj(pvUci[i]);
-    if (!mvObj) break;
-    try {
-      sim.move(mvObj);
-    } catch {
-      break;
-    }
+/** Does the engine's mating line end with a rook/queen mate on the defender's back rank? */
+function isBackRankMate(fenAfter: string, matingLine: string[], defender: Color): boolean {
+  let sim: Chess;
+  try {
+    sim = new Chess(fenAfter);
+  } catch {
+    return false;
   }
-  const endDiff = materialScoreFor(sim, beneficiary) - materialScoreFor(sim, getOpponent(beneficiary));
-  return endDiff - startDiff;
+  let last: Move | null = null;
+  for (const uci of matingLine.slice(0, 12)) {
+    const obj = uciToMoveObj(uci);
+    if (!obj) return false;
+    try {
+      last = sim.move(obj);
+    } catch {
+      return false;
+    }
+    if (sim.isCheckmate()) break;
+  }
+  if (!last || !sim.isCheckmate()) return false;
+  const king = sim.findPiece({ type: 'k', color: defender })[0];
+  const backRank = defender === 'w' ? '1' : '8';
+  return Boolean(king && king[1] === backRank && last.to[1] === backRank && (last.piece === 'r' || last.piece === 'q'));
+}
+
+/** "+1.3" / "−0.4" / "mate" from the mover's point of view. */
+function evalFor(ev: EngineEval, mover: Color): string {
+  const sign = mover === 'w' ? 1 : -1;
+  if (ev.mate !== null) return ev.mate * sign > 0 ? 'a forced mate' : 'getting mated';
+  const v = ((ev.cp ?? 0) * sign) / 100;
+  const txt = Math.abs(v).toFixed(1);
+  return v > 0.05 ? `+${txt}` : v < -0.05 ? `−${txt}` : '0.0';
 }
 
 export interface ExplainMistakeInput {
@@ -218,10 +285,13 @@ export interface ExplainMistakeInput {
   evalAfter: EngineEval;
   mover: Color;
   severity: MistakeSeverity;
+  /** False when explaining the opponent's mistake (changes "you"/"your" wording). Default true. */
+  isUserMove?: boolean;
 }
 
 /**
- * Generates a tactical category and concise plain-English reason for a mistake.
+ * Generates a tactical category and a short, plain-English reason for a mistake.
+ * Tactics are only named when the engine's line confirms they win material.
  */
 export function explainMistake(input: ExplainMistakeInput): {
   category: MistakeCategory;
@@ -231,243 +301,226 @@ export function explainMistake(input: ExplainMistakeInput): {
     fenBefore,
     fenAfter,
     playedUci,
+    playedSan,
     bestMoveUci,
     bestMoveSan,
     bestPvUci,
-    opponentReplyUci,
     opponentPvUci,
     evalBefore,
     evalAfter,
     mover,
   } = input;
-
-  const moverSign = mover === 'w' ? 1 : -1;
+  const v = input.isUserMove === false ? OPPONENT_VOICE : USER_VOICE;
   const enemy = getOpponent(mover);
-  const chessBefore = new Chess(fenBefore);
-  const chessAfter = new Chess(fenAfter);
+  const moverSign = mover === 'w' ? 1 : -1;
 
-  const playedObj = uciToMoveObj(playedUci);
-  let playedMove: Move | null = null;
-  if (playedObj) {
-    try {
-      playedMove = new Chess(fenBefore).move(playedObj);
-    } catch {
-      playedMove = null;
-    }
-  }
+  const playedMove = safeMove(fenBefore, playedUci);
+  const bestMove = safeMove(fenBefore, bestMoveUci);
+  // The opponent's best reply is the first move of the engine line after the mistake.
+  const oppReplyUci = input.opponentReplyUci || opponentPvUci[0] || null;
+  const oppReply = safeMove(fenAfter, oppReplyUci);
+  const punishLine = oppReplyUci && opponentPvUci[0] !== oppReplyUci ? [oppReplyUci, ...opponentPvUci] : opponentPvUci;
 
-  const bestObj = uciToMoveObj(bestMoveUci);
-  let bestMove: Move | null = null;
-  if (bestObj) {
-    try {
-      bestMove = new Chess(fenBefore).move(bestObj);
-    } catch {
-      bestMove = null;
-    }
-  }
+  // Material the mover loses: their move + the opponent's best line (ends after the mover's reply).
+  const lossAfterMove = confirmedGain(fenBefore, [playedUci, ...punishLine], enemy, 5);
+  // Material the mover could have won with the best line.
+  const missedGain = confirmedGain(fenBefore, bestPvUci, mover, 4);
 
-  const oppObj = opponentReplyUci ? uciToMoveObj(opponentReplyUci) : null;
-  let oppReply: Move | null = null;
-  if (oppObj) {
-    try {
-      oppReply = new Chess(fenAfter).move(oppObj);
-    } catch {
-      oppReply = null;
-    }
-  }
-
-  // 1. Missed forced mate / Allowed forced mate
+  // 1. Missed a forced mate
   const hadMateForMover = evalBefore.mate !== null && evalBefore.mate * moverSign > 0;
   const hasMateForMover = evalAfter.mate !== null && evalAfter.mate * moverSign > 0;
   if (hadMateForMover && !hasMateForMover) {
+    const n = Math.abs(evalBefore.mate ?? 0);
     return {
       category: 'missed_mate',
-      reason: `You missed a forced checkmate starting with ${bestMoveSan}.`,
+      reason: `${v.Subj} missed a forced checkmate${n > 0 ? ` in ${n}` : ''}, starting with ${bestMoveSan}.`,
     };
   }
 
+  // 2. Allowed a forced mate
   const hadMateAgainst = evalBefore.mate !== null && evalBefore.mate * moverSign < 0;
   const hasMateAgainst = evalAfter.mate !== null && evalAfter.mate * moverSign < 0;
   if (!hadMateAgainst && hasMateAgainst) {
-    if (isBackRankMateThreat(chessAfter, mover) && oppReply && (oppReply.piece === 'r' || oppReply.piece === 'q')) {
+    const n = Math.abs(evalAfter.mate ?? 0);
+    const start = oppReply ? `, starting with ${oppReply.san}` : '';
+    if (isBackRankMate(fenAfter, punishLine, mover)) {
       return {
         category: 'king_safety',
-        reason: `This left your king vulnerable to a back-rank checkmate (${oppReply.san}).`,
+        reason: `This allows a back-rank checkmate${n > 0 ? ` in ${n}` : ''}${start}: ${v.poss} king is trapped behind its own pawns.`,
       };
     }
     return {
       category: 'king_safety',
-      reason: `This allowed your opponent a forced checkmate${oppReply ? ` starting with ${oppReply.san}` : ''}.`,
+      reason: `This allows ${v.enemy} a forced checkmate${n > 0 ? ` in ${n}` : ''}${start}.`,
     };
   }
 
-  // 2. Check if user's move was a bad trade (captured something, opponent recaptures and comes out ahead)
-  if (playedMove && playedMove.captured && oppReply && oppReply.captured && oppReply.to === playedMove.to) {
-    const gained = PIECE_VALUES[playedMove.captured];
-    const lost = PIECE_VALUES[playedMove.piece];
-    const oppSwing = simulatePvMaterialSwing(fenAfter, opponentPvUci, enemy, 3);
-    if (lost > gained || oppSwing >= 1) {
-      const lostName = PIECE_NAMES[playedMove.piece];
-      const gainedName = PIECE_NAMES[playedMove.captured];
-      if (lost > gained) {
-        return {
-          category: 'bad_trade',
-          reason: `Unfavorable trade on ${playedMove.to}: you gave up your ${lostName} for a ${gainedName}.`,
-        };
-      }
+  // 3. A capture that loses material once the opponent recaptures
+  if (playedMove?.captured && oppReply?.captured && oppReply.to === playedMove.to && lossAfterMove >= MIN_TACTIC_GAIN) {
+    const lostName = PIECE_NAMES[playedMove.piece];
+    const gainedName = PIECE_NAMES[playedMove.captured];
+    if (PIECE_VALUES[playedMove.piece] > PIECE_VALUES[playedMove.captured]) {
       return {
         category: 'bad_trade',
-        reason: `This capture on ${playedMove.to} led to a bad trade that lost material.`,
+        reason: `Bad trade on ${playedMove.to}: ${v.poss} ${lostName} is recaptured (${oppReply.san}), so it was given up for just a ${gainedName}.`,
       };
     }
+    return {
+      category: 'bad_trade',
+      reason: `This capture on ${playedMove.to} loses material after ${oppReply.san} and the follow-up.`,
+    };
   }
 
-  // 3. Hanging piece: user moved a piece onto an attacked/undefended square OR left a piece hanging that opponent immediately captures
-  if (oppReply && oppReply.captured) {
-    const capturedName = PIECE_NAMES[oppReply.captured];
-    const capturedVal = PIECE_VALUES[oppReply.captured];
-    const oppSwing = simulatePvMaterialSwing(fenAfter, opponentPvUci, enemy, 3);
+  // 4. The piece that just moved can be won
+  if (playedMove && oppReply?.captured && oppReply.to === playedMove.to && PIECE_VALUES[oppReply.captured] >= 3 && lossAfterMove >= MIN_TACTIC_GAIN) {
+    const name = PIECE_NAMES[oppReply.captured];
+    const defended = new Chess(fenAfter).attackers(playedMove.to, mover).length > 0;
+    return {
+      category: defended ? 'bad_trade' : 'hanging_piece',
+      reason: defended
+        ? `${playedSan} puts ${v.poss} ${name} on ${playedMove.to}, where it isn't defended well enough: ${oppReply.san} wins it.`
+        : `${playedSan} moves ${v.poss} ${name} to ${playedMove.to}, where it is undefended and simply lost to ${oppReply.san}.`,
+    };
+  }
 
-    // Did the user just move the piece that gets captured?
-    if (playedMove && oppReply.to === playedMove.to && capturedVal >= 3) {
-      const defenders = chessAfter.attackers(playedMove.to, mover);
-      if (defenders.length === 0) {
-        return {
-          category: 'hanging_piece',
-          reason: `This moved your ${capturedName} onto ${playedMove.to} where it was undefended.`,
-        };
-      }
-      if (oppSwing >= 1) {
-        return {
-          category: 'bad_trade',
-          reason: `Your ${capturedName} on ${playedMove.to} wasn't adequately defended (${oppReply.san}).`,
-        };
-      }
-    }
-
-    // Did the user leave ANOTHER piece undefended / hanging?
-    if (oppReply.captured !== 'p' && oppSwing >= 2) {
-      const defendersOfTarget = chessAfter.attackers(oppReply.to, mover);
-      if (defendersOfTarget.length === 0) {
-        return {
-          category: 'hanging_piece',
-          reason: `This left your ${capturedName} on ${oppReply.to} undefended.`,
-        };
-      }
-      if (PIECE_VALUES[oppReply.captured] > PIECE_VALUES[oppReply.piece]) {
-        return {
-          category: 'bad_trade',
-          reason: `This allowed ${oppReply.san}, winning your higher-value ${capturedName}.`,
-        };
-      }
+  // 5. Another piece is left to be captured
+  if (oppReply?.captured && oppReply.captured !== 'p' && lossAfterMove >= MIN_TACTIC_GAIN) {
+    const name = PIECE_NAMES[oppReply.captured];
+    const sq = oppReply.to;
+    const before = new Chess(fenBefore);
+    const wasAlreadyAttacked =
+      before.get(sq)?.type === oppReply.captured && before.attackers(sq, enemy).length > 0;
+    const defended = new Chess(fenAfter).attackers(sq, mover).length > 0;
+    if (wasAlreadyAttacked) {
       return {
         category: 'hanging_piece',
-        reason: `Your ${capturedName} on ${oppReply.to} could be captured by ${oppReply.san}.`,
+        reason: `${v.poss[0].toUpperCase()}${v.poss.slice(1)} ${name} on ${sq} was under attack and this move didn't save it: ${oppReply.san} wins it.`,
       };
     }
+    if (!defended) {
+      return {
+        category: 'hanging_piece',
+        reason: `This leaves ${v.poss} ${name} on ${sq} undefended: ${oppReply.san} wins it.`,
+      };
+    }
+    return {
+      category: 'bad_trade',
+      reason: `This allows ${oppReply.san}, winning ${v.poss} ${name} for less material.`,
+    };
   }
 
-  // 4. Missed fork or walked into a fork
-  if (bestMove) {
-    const bestFork = isForkMove(chessBefore, bestMoveUci, mover);
-    if (bestFork.isFork) {
+  // 6. Missed a fork (confirmed by the best line winning material)
+  if (bestMove && missedGain >= MIN_TACTIC_GAIN) {
+    const fork = findFork(fenBefore, bestMoveUci, mover);
+    if (fork) {
       return {
         category: 'missed_tactic',
-        reason: `You missed a ${bestFork.pieceName} fork on ${bestFork.targetSquare} attacking their ${bestFork.targetNames.join(' and ')}.`,
+        reason: `${v.Subj} missed a ${fork.pieceName} fork: ${bestMoveSan} attacks ${v.enemyPoss} ${fork.targetNames.join(' and ')} at once and wins ${describeGain(missedGain)}.`,
       };
     }
   }
-  if (opponentReplyUci) {
-    const oppFork = isForkMove(chessAfter, opponentReplyUci, enemy);
-    if (oppFork.isFork) {
+
+  // 7. Walked into a fork (confirmed by the opponent's line winning material)
+  if (oppReplyUci && lossAfterMove >= MIN_TACTIC_GAIN) {
+    const fork = findFork(fenAfter, oppReplyUci, enemy);
+    if (fork) {
       return {
         category: 'missed_tactic',
-        reason: `This walked into a ${oppFork.pieceName} fork (${oppReply?.san ?? opponentReplyUci}) targeting your ${oppFork.targetNames.join(' and ')}.`,
+        reason: `This allows a ${fork.pieceName} fork: ${oppReply?.san ?? oppReplyUci} attacks ${v.poss} ${fork.targetNames.join(' and ')} at once and wins ${describeGain(lossAfterMove)}.`,
       };
     }
   }
 
-  // 5. Missed pin or walked into a pin
-  if (bestMove) {
-    try {
-      const afterBest = new Chess(fenBefore);
-      afterBest.move(bestMove);
-      const pinInfo = detectPinInPv(afterBest, bestMove.to, mover);
-      if (pinInfo.isPin && pinInfo.pinnedType && pinInfo.behindType) {
-        return {
-          category: 'missed_tactic',
-          reason: `You missed ${bestMoveSan}, pinning their ${PIECE_NAMES[pinInfo.pinnedType]} to the ${PIECE_NAMES[pinInfo.behindType]}.`,
-        };
-      }
-    } catch {
-      // ignore
+  // 8. Missed a pin / allowed a pin (both confirmed by material)
+  if (bestMove && missedGain >= MIN_TACTIC_GAIN) {
+    const after = new Chess(fenBefore);
+    after.move(bestMove);
+    const pin = findPin(after, bestMove.to, mover);
+    if (pin) {
+      return {
+        category: 'missed_tactic',
+        reason: `${v.Subj} missed ${bestMoveSan}, pinning ${v.enemyPoss} ${PIECE_NAMES[pin.pinnedType]} to the ${PIECE_NAMES[pin.behindType]} and winning ${describeGain(missedGain)}.`,
+      };
     }
   }
-  if (oppReply) {
-    try {
-      const afterOpp = new Chess(fenAfter);
-      afterOpp.move(oppReply);
-      const pinInfo = detectPinInPv(afterOpp, oppReply.to, enemy);
-      if (pinInfo.isPin && pinInfo.pinnedType && pinInfo.behindType) {
-        return {
-          category: 'missed_tactic',
-          reason: `This allowed ${oppReply.san}, pinning your ${PIECE_NAMES[pinInfo.pinnedType]} to your ${PIECE_NAMES[pinInfo.behindType]}.`,
-        };
-      }
-    } catch {
-      // ignore
+  if (oppReply && lossAfterMove >= MIN_TACTIC_GAIN) {
+    const after = new Chess(fenAfter);
+    after.move(oppReply);
+    const pin = findPin(after, oppReply.to, enemy);
+    if (pin) {
+      return {
+        category: 'missed_tactic',
+        reason: `This allows ${oppReply.san}, pinning ${v.poss} ${PIECE_NAMES[pin.pinnedType]} to ${v.poss} ${PIECE_NAMES[pin.behindType]} and winning ${describeGain(lossAfterMove)}.`,
+      };
     }
   }
 
-  // 6. Missed winning capture or tactic via bestPv material swing
-  const bestSwing = simulatePvMaterialSwing(fenBefore, bestPvUci, mover, 4);
-  if (bestMove && bestMove.captured && bestSwing >= 2) {
-    const capName = PIECE_NAMES[bestMove.captured];
+  // 9. Missed winning material (no named pattern, but the engine line wins it)
+  if (bestMove && missedGain >= MIN_TACTIC_GAIN) {
     return {
       category: 'missed_tactic',
-      reason: `You missed winning material with ${bestMoveSan} (capturing the ${capName} on ${bestMove.to}).`,
-    };
-  }
-  if (bestSwing >= 2) {
-    return {
-      category: 'missed_tactic',
-      reason: `You missed a tactical sequence starting with ${bestMoveSan} that wins material.`,
+      reason: bestMove.captured
+        ? `${v.Subj} missed ${bestMoveSan}: taking the ${PIECE_NAMES[bestMove.captured]} on ${bestMove.to} wins ${describeGain(missedGain)}.`
+        : `${v.Subj} missed ${bestMoveSan}, which starts a sequence that wins ${describeGain(missedGain)}.`,
     };
   }
 
-  // 7. Opponent wins material over next 2-4 plies via tactics
-  const oppTacticSwing = simulatePvMaterialSwing(fenAfter, opponentPvUci, enemy, 4);
-  if (oppTacticSwing >= 2) {
+  // 10. Allowed the opponent to win material (no named pattern)
+  if (lossAfterMove >= MIN_TACTIC_GAIN) {
     return {
       category: 'missed_tactic',
-      reason: `This allowed a tactical counter starting with ${oppReply?.san ?? 'your opponent’s reply'} that wins material.`,
+      reason: `This allows ${oppReply?.san ?? 'a strong reply'}, and ${v.enemy} wins ${describeGain(lossAfterMove)} by force.`,
     };
   }
 
-  // 8. King safety check (exposed king / check allowed)
+  // 11. No material changes hands: say what we actually know, with the numbers.
+  const evalNote = `The evaluation went from ${evalFor(evalBefore, mover)} to ${evalFor(evalAfter, mover)} for ${v.Subj === 'You' ? 'you' : 'them'}.`;
+  if (bestMove && (bestMove.isKingsideCastle() || bestMove.isQueensideCastle())) {
+    return {
+      category: 'king_safety',
+      reason: `Castling (${bestMoveSan}) was best here, getting ${v.poss} king to safety. ${evalNote}`,
+    };
+  }
   if (oppReply && oppReply.san.includes('+')) {
     return {
       category: 'king_safety',
-      reason: `This left your king exposed to ${oppReply.san}; ${bestMoveSan} kept things safer.`,
+      reason: `This gives ${v.enemy} an annoying check with ${oppReply.san}; ${bestMoveSan} was safer. ${evalNote}`,
     };
   }
-
-  // 9. Positional / development / missed better move
-  if (bestMove) {
-    if (bestMove.isKingsideCastle() || bestMove.isQueensideCastle()) {
-      return {
-        category: 'king_safety',
-        reason: `Castling (${bestMoveSan}) was better here to get your king to safety.`,
-      };
-    }
-    return {
-      category: 'positional',
-      reason: `${bestMoveSan} was much stronger here to improve piece activity and control.`,
-    };
-  }
-
   return {
     category: 'positional',
-    reason: `This gave away advantage; ${bestMoveSan} was the best continuation.`,
+    reason: `No immediate tactic here, but ${bestMoveSan} kept a better position. ${evalNote}`,
+  };
+}
+
+/** Re-run the explanation rules on a saved analysis (fast: uses the stored engine lines). */
+export function refreshExplanations(analysis: AnalyzedGame): AnalyzedGame {
+  return {
+    ...analysis,
+    explainVersion: EXPLANATION_VERSION,
+    moves: analysis.moves.map((m) => {
+      if (!m.severity) return m;
+      try {
+        const { category, reason } = explainMistake({
+          fenBefore: m.fenBefore,
+          fenAfter: m.fenAfter,
+          playedUci: m.uci,
+          playedSan: m.san,
+          bestMoveUci: m.bestMoveUci,
+          bestMoveSan: m.bestMoveSan,
+          bestPvUci: m.bestPvUci,
+          opponentReplyUci: m.opponentReplyUci,
+          opponentPvUci: m.opponentPvUci,
+          evalBefore: m.evalBefore,
+          evalAfter: m.evalAfter,
+          mover: m.color,
+          severity: m.severity,
+          isUserMove: m.isUserMove,
+        });
+        return { ...m, category, reason };
+      } catch {
+        return m;
+      }
+    }),
   };
 }
