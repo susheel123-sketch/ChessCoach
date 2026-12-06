@@ -21,7 +21,7 @@ export const EvalBar: React.FC<EvalBarProps> = ({ evalData, orientation = 'w' })
     <>
       {/* Desktop vertical eval bar */}
       <div
-        className="relative hidden h-full w-7 shrink-0 flex-col overflow-hidden rounded-xl bg-stone-800 shadow-xs ring-1 ring-black/15 sm:flex"
+        className="relative hidden w-7 shrink-0 self-stretch flex-col overflow-hidden rounded-xl bg-stone-800 shadow-xs ring-1 ring-black/15 sm:flex"
         title={`Evaluation: ${label}`}
       >
         <div
