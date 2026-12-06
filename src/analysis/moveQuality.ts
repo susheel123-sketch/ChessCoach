@@ -1,7 +1,8 @@
 import { Chess, type Color, type Square } from 'chess.js';
 import type { AnalyzedMove, MoveQuality } from '../types/chess';
-import { PIECE_VALUES } from './chessHelpers';
-import { confirmedGain, isSafeFromCapture } from './mistakeAnalyzer';
+import { PIECE_VALUES, computeCpLoss, computeWinLoss } from './chessHelpers';
+import { classifySeverity, confirmedGain, isSafeFromCapture } from './mistakeAnalyzer';
+import type { VariationState } from './variationLogic';
 
 /*
  * Chess.com-style move labels, worked out from data already stored per move
@@ -77,4 +78,51 @@ export function classifyMoveQuality(m: AnalyzedMove, prev: AnalyzedMove | null):
 /** Label every move of a game (each label depends on the move before it). */
 export function labelMoves(moves: AnalyzedMove[]): AnalyzedMove[] {
   return moves.map((m, i) => ({ ...m, quality: classifyMoveQuality(m, i > 0 ? moves[i - 1] : null) }));
+}
+
+/**
+ * Labels for the moves you play in explore mode, using the same rules as game moves.
+ * A move gets a label once both its evaluation and the one before it are known
+ * (otherwise null, e.g. while Stockfish is still thinking).
+ */
+export function labelVariationMoves(variation: VariationState): Array<MoveQuality | null> {
+  return variation.moves.map((vm, i) => {
+    const prev = i > 0 ? variation.moves[i - 1] : null;
+    const evalBefore = prev ? prev.evalAfter : variation.branchEval;
+    const bestMoveUci = prev ? prev.bestMoveUci : variation.branchBestMoveUci;
+    if (!evalBefore || !vm.evalAfter || !bestMoveUci) return null;
+
+    const playedBest = vm.uci === bestMoveUci;
+    const cpLoss = playedBest ? 0 : computeCpLoss(evalBefore, vm.evalAfter, vm.color);
+    const winLoss = playedBest ? 0 : computeWinLoss(evalBefore, vm.evalAfter, vm.color);
+    const severity = playedBest ? null : classifySeverity(cpLoss, winLoss, evalBefore, vm.evalAfter, vm.color);
+
+    const asAnalyzed: AnalyzedMove = {
+      ply: vm.plyIndex,
+      moveNumber: vm.moveNumber,
+      color: vm.color,
+      isUserMove: true,
+      san: vm.san,
+      uci: vm.uci,
+      from: vm.from,
+      to: vm.to,
+      fenBefore: vm.fenBefore,
+      fenAfter: vm.fenAfter,
+      evalBefore,
+      evalAfter: vm.evalAfter,
+      bestMoveUci,
+      bestMoveSan: '',
+      bestPvUci: [],
+      opponentReplyUci: null,
+      opponentPvUci: [],
+      cpLoss,
+      winLoss,
+      severity,
+      phase: 'middlegame',
+      category: null,
+      reason: null,
+    };
+    // No "miss" in explore mode: we don't know the engine line from the previous position.
+    return classifyMoveQuality(asAnalyzed, null);
+  });
 }

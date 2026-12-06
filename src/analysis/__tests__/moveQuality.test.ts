@@ -87,3 +87,31 @@ describe('move quality labels', () => {
     expect(moves.every((m) => m.quality === 'best')).toBe(true);
   });
 });
+
+describe('explore-mode labels', () => {
+  it('labels an explored sacrifice brilliant once both evals are known', async () => {
+    const { labelVariationMoves } = await import('../moveQuality');
+    const c = new Chess();
+    FRIED_LIVER.forEach((m) => c.move(m));
+    const fenBefore = c.fen();
+    const played = c.move('Nxf7');
+    const variation = {
+      branchPly: 10,
+      branchFen: fenBefore,
+      branchEval: { cp: 40, mate: null },
+      branchBestMoveUci: 'g5f7',
+      branchBestMoveSan: 'Nxf7',
+      cursor: 1,
+      moves: [
+        {
+          plyIndex: 11, moveNumber: 6, color: 'w' as const, san: played.san, uci: 'g5f7',
+          from: 'g5', to: 'f7', fenBefore, fenAfter: c.fen(),
+          evalAfter: { cp: 60, mate: null }, bestMoveUci: 'e8f7', bestMoveSan: 'Kxf7', isEvaluating: false,
+        },
+      ],
+    };
+    expect(labelVariationMoves(variation)).toEqual(['brilliant']);
+    // Still thinking: no label yet
+    expect(labelVariationMoves({ ...variation, moves: [{ ...variation.moves[0], evalAfter: null }] })).toEqual([null]);
+  });
+});
