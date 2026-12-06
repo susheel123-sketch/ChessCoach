@@ -1,5 +1,8 @@
 """
-Generate ChessCoach's board sounds (original, physically-modelled wood clicks).
+Generate ChessCoach's puzzle sounds (success / error).
+
+NOTE: move, capture, check and castle now come from a real recording; see
+tools/extract_sounds.py. This script only writes success.wav and error.wav.
 
 Each sound is an "impact" on a wooden body: a very short contact pulse excites a
 handful of inharmonic resonant modes (like a real piece hitting a board), plus a
@@ -87,49 +90,6 @@ def write(name, sig):
 BOARD = [(520, 38, 1.0), (1090, 26, 0.6), (1710, 18, 0.42), (2470, 12, 0.28), (3380, 8, 0.18), (4520, 5, 0.1)]
 HARD = [(690, 30, 1.0), (1480, 20, 0.75), (2300, 14, 0.55), (3150, 9, 0.4), (4300, 6, 0.25), (5600, 4, 0.12)]
 BLOCK = [(1850, 70, 1.0), (4950, 22, 0.35), (920, 30, 0.3)]  # wood-block "tok" for check
-
-# Move: one clean clack.
-write("move", finish(place(0.17, (0, impact(BOARD), 1.0)), -4))
-
-# Capture: piece knocks piece, then lands — two hits 16 ms apart, brighter and louder.
-write(
-    "capture",
-    finish(
-        place(
-            0.2,
-            (0, impact(HARD, thump_gain=0.4, click_gain=0.55, brightness=1.4), 1.0),
-            (0.016, impact(BOARD, thump_gain=0.7, detune=-0.04), 0.8),
-        ),
-        -2,
-    ),
-)
-
-# Castle: king then rook, a quick double clack.
-write(
-    "castle",
-    finish(
-        place(
-            0.28,
-            (0, impact(BOARD, detune=0.02), 1.0),
-            (0.105, impact(BOARD, detune=-0.03), 0.85),
-        ),
-        -4,
-    ),
-)
-
-# Check: the move clack plus a short resonant wood-block "tok" so it stands out.
-write(
-    "check",
-    finish(
-        place(
-            0.26,
-            (0, impact(BOARD), 1.0),
-            (0.03, impact(BLOCK, thump_gain=0.0, click_gain=0.2, length=0.22), 0.75),
-        ),
-        -3,
-    ),
-)
-
 
 def marimba(freq, length=0.45):
     t = t_axis(length)
