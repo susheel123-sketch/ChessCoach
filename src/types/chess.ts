@@ -80,7 +80,19 @@ export interface AnalyzedMove {
   phase: GamePhase;
   category: MistakeCategory | null;
   reason: string | null;
+  /** Chess.com-style move label (brilliant, best, ... blunder). Missing on very old saves. */
+  quality?: MoveQuality;
 }
+
+export type MoveQuality =
+  | 'brilliant'
+  | 'best'
+  | 'excellent'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'miss'
+  | 'blunder';
 
 export interface AnalyzedGame {
   gameId: string;
