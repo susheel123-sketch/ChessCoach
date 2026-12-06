@@ -21,21 +21,21 @@ export const EvalBar: React.FC<EvalBarProps> = ({ evalData, orientation = 'w' })
     <>
       {/* Desktop vertical eval bar */}
       <div
-        className="relative hidden h-full w-7 shrink-0 flex-col overflow-hidden rounded-lg border border-stone-300 bg-stone-800 sm:flex"
+        className="relative hidden h-full w-7 shrink-0 flex-col overflow-hidden rounded-xl bg-stone-800 shadow-xs ring-1 ring-black/15 sm:flex"
         title={`Evaluation: ${label}`}
       >
         <div
           className="w-full transition-all duration-300"
           style={{
             height: `${100 - bottomPct}%`,
-            backgroundColor: bottomIsWhite ? '#292524' : '#fafaf9',
+            backgroundColor: bottomIsWhite ? '#262629' : '#fffdf8',
           }}
         />
         <div
           className="w-full transition-all duration-300"
           style={{
             height: `${bottomPct}%`,
-            backgroundColor: bottomIsWhite ? '#fafaf9' : '#292524',
+            backgroundColor: bottomIsWhite ? '#fffdf8' : '#262629',
           }}
         />
         <span

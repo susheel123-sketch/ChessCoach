@@ -12,9 +12,9 @@ interface PieceProps {
  */
 export const ChessPieceSvg: React.FC<PieceProps> = ({ type, color, className = 'w-full h-full' }) => {
   const isWhite = color === 'w';
-  const fill = isWhite ? '#ffffff' : '#1f2937';
-  const stroke = isWhite ? '#1f2937' : '#111827';
-  const innerStroke = isWhite ? '#1f2937' : '#e5e7eb';
+  const fill = isWhite ? '#fffdf8' : '#262629';
+  const stroke = isWhite ? '#27272a' : '#111113';
+  const innerStroke = isWhite ? '#27272a' : '#d4d4d8';
 
   switch (type) {
     case 'p':
