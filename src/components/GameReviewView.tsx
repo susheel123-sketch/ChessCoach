@@ -616,7 +616,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
       {/* Main 2-column Board + Analysis layout */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Board + Eval + Controls */}
-        <div className="space-y-3 lg:col-span-6">
+        <div className="space-y-3 lg:col-span-7">
           {/* Opponent banner */}
           <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold text-stone-700">
             <div className="flex min-w-0 items-center gap-2">
@@ -639,7 +639,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
             {showEvalBar && (
               <EvalBar evalData={evalBarValue} orientation={orientation} />
             )}
-            <div className="mx-auto w-full max-w-[500px] flex-1">
+            <div className="mx-auto w-full max-w-[640px] flex-1">
               <ChessBoard
                 fen={currentFen}
                 orientation={orientation}
@@ -780,7 +780,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
         </div>
 
         {/* Right: Engine lines + Coach Mistake Card + Jump Pills + Move List + Your Line */}
-        <div className="flex flex-col gap-4 lg:col-span-6">
+        <div className="flex flex-col gap-4 lg:col-span-5">
           <EngineLinesPanel
             fen={currentFen}
             enabled={liveEnabled}

@@ -1,8 +1,100 @@
 @import "tailwindcss";
 
+/*
+ * ChessCoach "Warm Classic" theme.
+ *
+ * The components use Tailwind's stone / emerald / indigo colour names. Instead of
+ * rewriting hundreds of class names, those scales are redefined here:
+ *   stone   -> parchment to walnut browns (surfaces, borders, text)
+ *   emerald -> antique brass / gold       (primary actions, highlights, "best move")
+ *   indigo  -> billiard-table green        (explore mode)
+ *   white   -> warm card paper
+ * Red / amber / sky are left alone: they mean blunder / mistake / inaccuracy.
+ */
+@theme {
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+
+  --color-white: #fcf8ef;
+
+  --color-stone-50: #f5eddd;
+  --color-stone-100: #ede2cb;
+  --color-stone-200: #e1d1b2;
+  --color-stone-300: #cdb892;
+  --color-stone-400: #a8906c;
+  --color-stone-500: #7f6a4c;
+  --color-stone-600: #67543b;
+  --color-stone-700: #52412d;
+  --color-stone-800: #3b2e20;
+  --color-stone-900: #2a2017;
+  --color-stone-950: #1b140e;
+
+  --color-emerald-50: #fbf4e2;
+  --color-emerald-100: #f4e6c0;
+  --color-emerald-200: #e8d095;
+  --color-emerald-300: #d9b66a;
+  --color-emerald-400: #c79c45;
+  --color-emerald-500: #b0852f;
+  --color-emerald-600: #946c22;
+  --color-emerald-700: #7a571a;
+  --color-emerald-800: #5f4314;
+  --color-emerald-900: #47320f;
+  --color-emerald-950: #2c1f09;
+
+  --color-indigo-50: #eef4ee;
+  --color-indigo-100: #d7e6d8;
+  --color-indigo-200: #b3cfb5;
+  --color-indigo-300: #86b08a;
+  --color-indigo-400: #5b8d61;
+  --color-indigo-500: #3f7247;
+  --color-indigo-600: #2f5c37;
+  --color-indigo-700: #244a2c;
+  --color-indigo-800: #1c3a23;
+  --color-indigo-900: #15301c;
+  --color-indigo-950: #0b1a0f;
+
+  /* Inaccuracy colour: a dusty ink blue instead of bright cyan */
+  --color-sky-50: #eef3f6;
+  --color-sky-100: #dbe6ee;
+  --color-sky-200: #bccfdd;
+  --color-sky-300: #93b2c8;
+  --color-sky-400: #6b93b0;
+  --color-sky-500: #4f7a98;
+  --color-sky-600: #3e6481;
+  --color-sky-700: #345268;
+  --color-sky-800: #2c4456;
+  --color-sky-900: #263a49;
+  --color-sky-950: #182530;
+
+  /* Warm, brown-tinted shadows instead of grey ones */
+  --shadow-xs: 0 1px 2px rgba(60, 38, 18, 0.08), 0 1px 1px rgba(60, 38, 18, 0.04);
+  --shadow-sm: 0 2px 6px rgba(60, 38, 18, 0.1), 0 1px 2px rgba(60, 38, 18, 0.06);
+  --shadow-md: 0 6px 16px rgba(60, 38, 18, 0.12), 0 2px 4px rgba(60, 38, 18, 0.06);
+}
+
 @layer base {
   html {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: #f1e6d1;
+    /* Parchment: soft light from the top plus a faint paper grain */
+    background-image:
+      radial-gradient(ellipse 120% 60% at 50% 0%, rgba(255, 249, 234, 0.85), rgba(255, 249, 234, 0) 70%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.24 0 0 0 0 0.12 0 0 0 0.07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-attachment: fixed;
+  }
+
+  /* Serif headings for the classic feel; small uppercase labels stay sans. */
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    letter-spacing: 0.005em;
+  }
+  h3 {
+    font-weight: 700;
   }
 
   button {
@@ -12,6 +104,31 @@
   button:disabled {
     cursor: not-allowed;
   }
+
+  ::selection {
+    background: #e8d095;
+    color: #2a2017;
+  }
+}
+
+/* Dark walnut bars (header, mobile nav) with a subtle wood grain */
+.walnut-bar {
+  background-color: #2e2016;
+  background-image:
+    linear-gradient(180deg, rgba(255, 220, 160, 0.06), rgba(0, 0, 0, 0.18)),
+    repeating-linear-gradient(
+      92deg,
+      rgba(255, 210, 150, 0.025) 0px,
+      rgba(255, 210, 150, 0.025) 2px,
+      rgba(0, 0, 0, 0.03) 3px,
+      rgba(0, 0, 0, 0) 7px
+    );
+  color: #f3e6c8;
+}
+
+/* Thin brass rule under the header */
+.brass-rule {
+  box-shadow: inset 0 -2px 0 #b0852f, 0 6px 18px rgba(40, 24, 10, 0.25);
 }
 
 /* Custom thin scrollbars for move lists */
@@ -23,9 +140,9 @@
   background: transparent;
 }
 .thin-scrollbar::-webkit-scrollbar-thumb {
-  background: #d6d3d1;
+  background: #cdb892;
   border-radius: 9999px;
 }
 .thin-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #a8a29e;
+  background: #a8906c;
 }
