@@ -31,6 +31,9 @@ import {
   type VariationState,
 } from '../analysis/variationLogic';
 import { getSharedEngine } from '../engine/stockfishEngine';
+import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
+import type { BoardThemeId } from './boardThemes';
+import { BoardThemePicker } from './BoardThemePicker';
 import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { CategoryBadge, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
@@ -41,6 +44,8 @@ interface GameReviewViewProps {
   analyzedMap: Record<string, AnalyzedGame>;
   depth: number;
   isAnalyzing: boolean;
+  boardTheme: BoardThemeId;
+  onChangeBoardTheme: (theme: BoardThemeId) => void;
   onSelectGame: (gameId: string) => void;
   onAnalyzeSingle: (game: GameRecord) => void;
   onPracticeMistake: (puzzleId: string) => void;
@@ -66,6 +71,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   analyzedMap,
   depth,
   isAnalyzing,
+  boardTheme,
+  onChangeBoardTheme,
   onSelectGame,
   onAnalyzeSingle,
   onPracticeMistake,
@@ -78,6 +85,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [variation, setVariation] = useState<VariationState | null>(null);
   const [preselect, setPreselect] = useState<{ fen: string; square: Square } | null>(null);
   const activeGameIdRef = useRef<string | null>(null);
+  const soundInitRef = useRef<{ gameId: string | null; fen: string } | null>(null);
 
   const game = selectedGame ?? games[0] ?? null;
   const analysis = game ? analyzedMap[game.id] ?? null : null;
@@ -279,6 +287,34 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       : variation.branchEval
     : mainEval;
 
+  // Play piece move sound whenever the active board position changes within the same game
+  useEffect(() => {
+    if (!game) {
+      soundInitRef.current = null;
+      return;
+    }
+    if (!soundInitRef.current || soundInitRef.current.gameId !== game.id) {
+      soundInitRef.current = { gameId: game.id, fen: currentFen };
+      return;
+    }
+    if (soundInitRef.current.fen === currentFen) return;
+    soundInitRef.current = { gameId: game.id, fen: currentFen };
+
+    if (variation) {
+      const varMove =
+        variation.cursor > 0 ? variation.moves[variation.cursor - 1] : null;
+      playChessSound(varMove ? soundKindFromSan(varMove.san) : 'move');
+    } else {
+      const mainMove =
+        safePly > 0
+          ? analysis
+            ? analysis.moves[safePly - 1]
+            : fallbackMoves[safePly - 1]
+          : null;
+      playChessSound(mainMove ? soundKindFromSan(mainMove.san) : 'move');
+    }
+  }, [game, currentFen, variation, safePly, analysis, fallbackMoves]);
+
   // Build mistake indices (user mistakes only)
   const userMistakes = analysis
     ? analysis.moves.filter((m) => m.isUserMove && m.severity !== null)
@@ -426,7 +462,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Top Game Switcher Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-xs sm:px-4">
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
@@ -456,6 +492,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <BoardThemePicker value={boardTheme} onChange={onChangeBoardTheme} />
+
           <button
             type="button"
             onClick={() => setExploreEnabled((v) => !v)}
@@ -527,6 +565,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 lastMove={lastMove}
                 arrows={arrows}
                 badge={badge}
+                theme={boardTheme}
               />
             </div>
           </div>

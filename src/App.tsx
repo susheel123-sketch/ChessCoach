@@ -5,6 +5,8 @@ import {
   Dumbbell,
   Gamepad2,
   ListChecks,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { analyzeGame, buildCrossGameInsights } from './analysis/gameRunner';
 import { getSharedEngine } from './engine/stockfishEngine';
@@ -17,6 +19,16 @@ import {
   saveSolvedPuzzleIds,
 } from './storage/analysisCache';
 import type { AnalyzedGame, FetchFilter, GameRecord } from './types/chess';
+import {
+  loadBoardTheme,
+  saveBoardTheme,
+  type BoardThemeId,
+} from './components/boardThemes';
+import {
+  isSoundEnabled,
+  playChessSound,
+  setSoundEnabled as persistSoundEnabled,
+} from './utils/soundEffects';
 import { GamesSection } from './components/GamesSection';
 import { GameReviewView } from './components/GameReviewView';
 import { InsightsView } from './components/InsightsView';
@@ -55,6 +67,22 @@ export function App() {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [practicePuzzleId, setPracticePuzzleId] = useState<string | null>(null);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(() => loadSolvedPuzzleIds());
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
+
+  const handleToggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    persistSoundEnabled(next);
+    if (next) {
+      playChessSound('move');
+    }
+  };
+
+  const handleChangeBoardTheme = (nextTheme: BoardThemeId) => {
+    setBoardTheme(nextTheme);
+    saveBoardTheme(nextTheme);
+  };
 
   const insights = useMemo(
     () => buildCrossGameInsights(games, analyzedMap),
@@ -245,38 +273,55 @@ export function App() {
             </div>
           </div>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-1 sm:flex" aria-label="Main navigation">
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.badge !== undefined && (
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                        active
-                          ? 'bg-emerald-800 text-emerald-100'
-                          : 'bg-stone-200 text-stone-700'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Desktop Navigation & Sound Toggle */}
+          <div className="flex items-center gap-2">
+            <nav className="hidden items-center gap-1 sm:flex" aria-label="Main navigation">
+              {navItems.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                    }`}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          active
+                            ? 'bg-emerald-800 text-emerald-100'
+                            : 'bg-stone-200 text-stone-700'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-label={soundOn ? 'Mute move sounds' : 'Unmute move sounds'}
+              title={soundOn ? 'Sound: On' : 'Sound: Muted'}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                soundOn
+                  ? 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                  : 'border-stone-200 bg-stone-100 text-stone-400 hover:text-stone-700'
+              }`}
+            >
+              {soundOn ? <Volume2 className="h-4 w-4 text-emerald-700" /> : <VolumeX className="h-4 w-4" />}
+              <span className="hidden md:inline">{soundOn ? 'Sound' : 'Muted'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -313,6 +358,8 @@ export function App() {
             analyzedMap={analyzedMap}
             depth={depth}
             isAnalyzing={isAnalyzing}
+            boardTheme={boardTheme}
+            onChangeBoardTheme={handleChangeBoardTheme}
             onSelectGame={(id) => setSelectedGameId(id)}
             onAnalyzeSingle={handleAnalyzeSingle}
             onPracticeMistake={(puzzleId) => {
@@ -347,6 +394,8 @@ export function App() {
             onMarkSolved={handleMarkSolved}
             initialPuzzleId={practicePuzzleId}
             isAnalyzing={isAnalyzing}
+            boardTheme={boardTheme}
+            onChangeBoardTheme={handleChangeBoardTheme}
             onAnalyzeAll={handleAnalyzeAll}
             onOpenGame={(id) => {
               setSelectedGameId(id);

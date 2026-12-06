@@ -19,6 +19,9 @@ import type {
 } from '../types/chess';
 import { CATEGORY_LABELS } from '../analysis/gameRunner';
 import { uciToMoveObj } from '../analysis/chessHelpers';
+import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
+import type { BoardThemeId } from './boardThemes';
+import { BoardThemePicker } from './BoardThemePicker';
 import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { CategoryBadge, SeverityBadge } from './SeverityBadge';
 
@@ -28,6 +31,8 @@ interface PuzzleTrainerViewProps {
   onMarkSolved: (puzzleId: string) => void;
   initialPuzzleId: string | null;
   isAnalyzing: boolean;
+  boardTheme: BoardThemeId;
+  onChangeBoardTheme: (theme: BoardThemeId) => void;
   onAnalyzeAll: () => void;
   onOpenGame: (gameId: string) => void;
   totalGamesFetched: number;
@@ -39,6 +44,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   onMarkSolved,
   initialPuzzleId,
   isAnalyzing,
+  boardTheme,
+  onChangeBoardTheme,
   onAnalyzeAll,
   onOpenGame,
   totalGamesFetched,
@@ -136,6 +143,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
     const playedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
     if (playedUci === currentPuzzle.bestMoveUci) {
+      playChessSound(soundKindFromSan(move.san));
+      window.setTimeout(() => playChessSound('success'), 95);
       setDisplayFen(chess.fen());
       setStatus('solved');
       setFeedback(`Spot on! ${currentPuzzle.bestMoveSan} is Stockfish's top move.`);
@@ -144,6 +153,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       return;
     }
 
+    playChessSound('error');
     setStreak(0);
     setStatus('wrong');
     if (playedUci === currentPuzzle.playedMoveUci) {
@@ -168,8 +178,9 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     if (bestObj) {
       try {
         const ch = new Chess(currentPuzzle.fen);
-        ch.move(bestObj);
+        const mv = ch.move(bestObj);
         setDisplayFen(ch.fen());
+        playChessSound(soundKindFromSan(mv.san));
       } catch {
         // ignore
       }
@@ -271,7 +282,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
           </label>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-bold">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+          <BoardThemePicker value={boardTheme} onChange={onChangeBoardTheme} />
           <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800">
             <Flame className="h-3.5 w-3.5 text-amber-500" />
             Streak: {streak}
@@ -319,6 +331,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                 arrows={arrows}
                 highlightSquares={highlightSquares}
                 badge={badge}
+                theme={boardTheme}
               />
             </div>
           </div>
