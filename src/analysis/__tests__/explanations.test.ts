@@ -146,3 +146,29 @@ describe('upgrading saved analyses', () => {
     expect(upgraded.moves[0].reason).not.toContain('bad trade');
   });
 });
+
+describe('real game: 20...Nd5?? (reported by user)', () => {
+  it('explains that the knight is lost because exd5 would expose the e7 bishop', () => {
+    const fenBefore = '2r2rk1/4bppp/p3pn2/1b6/8/PBB5/1P1N1PPP/R3R1K1 b - - 0 20';
+    const res = explainMistake({
+      fenBefore,
+      fenAfter: afterMove(fenBefore, 'Nd5'),
+      playedUci: 'f6d5',
+      playedSan: 'Nd5',
+      bestMoveUci: 'f6d7',
+      bestMoveSan: 'Nd7',
+      bestPvUci: ['f6d7', 'd2e4'],
+      opponentReplyUci: 'b3d5',
+      opponentPvUci: ['b3d5', 'f8d8', 'a3a4', 'd8d5', 'a4b5', 'a6b5', 'd2f1', 'b5b4', 'c3d2'],
+      evalBefore: { cp: -10, mate: null },
+      evalAfter: { cp: 410, mate: null },
+      mover: 'b',
+      severity: 'blunder',
+    });
+    expect(res.category).toBe('hanging_piece');
+    expect(res.reason).toContain('your knight');
+    expect(res.reason).toContain('exd5');
+    expect(res.reason).toContain('bishop on e7');
+    expect(res.reason).toContain('rook on e1');
+  });
+});

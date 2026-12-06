@@ -6,7 +6,7 @@ import { PIECE_NAMES, PIECE_VALUES, materialScoreFor, uciToMoveObj } from './che
  * Bump this whenever the explanation rules change. Saved analyses with an older
  * version get their explanations regenerated on load (no engine needed).
  */
-export const EXPLANATION_VERSION = 2;
+export const EXPLANATION_VERSION = 3;
 
 export interface MistakeAssessment {
   severity: MistakeSeverity | null;
@@ -262,6 +262,58 @@ function isBackRankMate(fenAfter: string, matingLine: string[], defender: Color)
   return Boolean(king && king[1] === backRank && last.to[1] === backRank && (last.piece === 'r' || last.piece === 'q'));
 }
 
+/**
+ * After the opponent captures on `targetSq`, can the mover take back safely?
+ * Returns the problem if EVERY recapture exposes another of the mover's pieces
+ * (e.g. exd5 opens the e-file so a rook wins the bishop on e7).
+ */
+interface RecaptureProblem {
+  defender: string;
+  exposedName: string;
+  exposedSq: Square;
+  attacker: string;
+}
+
+function recaptureProblem(fenAfterCapture: string, targetSq: Square, mover: Color): RecaptureProblem | null {
+  let chess: Chess;
+  try {
+    chess = new Chess(fenAfterCapture);
+  } catch {
+    return null;
+  }
+  if (chess.turn() !== mover) return null;
+  const enemy = getOpponent(mover);
+  const recaptures = chess.moves({ verbose: true }).filter((m) => m.to === targetSq && m.captured);
+  if (recaptures.length === 0) return null;
+
+  let firstProblem: RecaptureProblem | null = null;
+  for (const rc of recaptures) {
+    const sim = new Chess(fenAfterCapture);
+    sim.move(rc);
+    let problem: RecaptureProblem | null = null;
+    for (const row of sim.board()) {
+      for (const cell of row) {
+        if (!cell || cell.color !== mover || cell.type === 'k' || cell.square === targetSq) continue;
+        const newlyAttacked = chess.attackers(cell.square, enemy).length === 0 && sim.attackers(cell.square, enemy).length > 0;
+        if (!newlyAttacked || isSafeFromCapture(sim, cell.square, mover)) continue;
+        const attackerSq = sim.attackers(cell.square, enemy)[0];
+        const attackerPiece = sim.get(attackerSq);
+        problem = {
+          defender: rc.san,
+          exposedName: PIECE_NAMES[cell.type],
+          exposedSq: cell.square,
+          attacker: attackerPiece ? `${PIECE_NAMES[attackerPiece.type]} on ${attackerSq}` : attackerSq,
+        };
+        break;
+      }
+      if (problem) break;
+    }
+    if (!problem) return null; // at least one recapture is safe
+    firstProblem ??= problem;
+  }
+  return firstProblem;
+}
+
 /** "+1.3" / "−0.4" / "mate" from the mover's point of view. */
 function evalFor(ev: EngineEval, mover: Color): string {
   const sign = mover === 'w' ? 1 : -1;
@@ -322,9 +374,9 @@ export function explainMistake(input: ExplainMistakeInput): {
   const punishLine = oppReplyUci && opponentPvUci[0] !== oppReplyUci ? [oppReplyUci, ...opponentPvUci] : opponentPvUci;
 
   // Material the mover loses: their move + the opponent's best line (ends after the mover's reply).
-  const lossAfterMove = confirmedGain(fenBefore, [playedUci, ...punishLine], enemy, 5);
+  const lossAfterMove = confirmedGain(fenBefore, [playedUci, ...punishLine], enemy, 9);
   // Material the mover could have won with the best line.
-  const missedGain = confirmedGain(fenBefore, bestPvUci, mover, 4);
+  const missedGain = confirmedGain(fenBefore, bestPvUci, mover, 8);
 
   // 1. Missed a forced mate
   const hadMateForMover = evalBefore.mate !== null && evalBefore.mate * moverSign > 0;
@@ -375,6 +427,15 @@ export function explainMistake(input: ExplainMistakeInput): {
   if (playedMove && oppReply?.captured && oppReply.to === playedMove.to && PIECE_VALUES[oppReply.captured] >= 3 && lossAfterMove >= MIN_TACTIC_GAIN) {
     const name = PIECE_NAMES[oppReply.captured];
     const defended = new Chess(fenAfter).attackers(playedMove.to, mover).length > 0;
+    const afterCapture = new Chess(fenAfter);
+    afterCapture.move(oppReply);
+    const problem = defended ? recaptureProblem(afterCapture.fen(), playedMove.to, mover) : null;
+    if (problem) {
+      return {
+        category: 'hanging_piece',
+        reason: `${playedSan} loses ${v.poss} ${name}: after ${oppReply.san}, ${problem.defender} isn't safe because it exposes ${v.poss} ${problem.exposedName} on ${problem.exposedSq} to the ${problem.attacker}.`,
+      };
+    }
     return {
       category: defended ? 'bad_trade' : 'hanging_piece',
       reason: defended
