@@ -371,7 +371,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     <ChessPieceSvg
                       type={piece.type}
                       color={piece.color}
-                      className={`relative z-10 h-[86%] w-[86%] drop-shadow-[0_2px_3px_rgba(0,0,0,0.30)] transition-transform duration-150 ${
+                      className={`relative z-10 h-[95%] w-[95%] drop-shadow-[0_2px_3px_rgba(0,0,0,0.30)] transition-transform duration-150 ${
                         isDragSource
                           ? 'opacity-20'
                           : isMovablePiece

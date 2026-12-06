@@ -7,118 +7,92 @@ interface PieceProps {
   className?: string;
 }
 
-/**
- * Crisp Staunton-style SVG chess pieces (standard Cburnett geometry) for zero-asset-latency rendering.
+/*
+ * ChessCoach "flat" piece set: original, bold flat silhouettes with thick outlines,
+ * designed to stay readable at small sizes on phones. viewBox 0 0 45 45.
+ * Shapes are drawn back-to-front; the plinth goes last so it sits on top of the body.
  */
+
+interface Paint {
+  fill: string;
+  stroke?: string;
+  strokeWidth?: number;
+  strokeLinejoin?: 'round';
+  strokeLinecap?: 'round';
+}
+type Builder = (s: { shape: Paint; detail: Paint; dot: Paint }) => React.ReactNode[];
+
+const PALETTE: Record<Color, { fill: string; stroke: string; detail: string }> = {
+  w: { fill: '#f7efdf', stroke: '#2b1d12', detail: '#2b1d12' },
+  b: { fill: '#2f2117', stroke: '#140c07', detail: '#d6b47c' },
+};
+
+const STROKE = 1.7;
+
+const PIECES: Record<PieceSymbol, Builder> = {
+  p: (s) => [
+      <path key="0" d="M15 35 C15 30 18.4 27 19.4 23.5 H25.6 C26.6 27 30 30 30 35 Z" {...s.shape} />,
+      <rect key="1" x="16.25" y="20.25" width="12.5" height="3.75" rx="1.85" {...s.shape} />,
+      <circle key="2" cx="22.5" cy="13.8" r="6.2" {...s.shape} />,
+      <rect key="3" x="11" y="34.5" width="23" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+  n: (s) => [
+      <path key="0" d="M31.2 35 C31.8 28 31.8 22 30.3 17 C28.7 12 25.3 9 21.8 8.4 L20.6 4.6 L17.6 8.6 C14.8 10 12.4 13.6 10.4 18.4 C9.9 19.9 10.4 21.6 12 22.1 L15.6 22.6 C17.2 22.6 18.6 21.6 19.6 20.6 C19.8 24.5 16.6 28.5 15 35 Z" {...s.shape} />,
+      <circle key="1" cx="19.3" cy="13.4" r="1.45" {...s.dot} />,
+      <circle key="2" cx="12.7" cy="19.5" r="0.85" {...s.dot} />,
+      <path key="3" d="M27.6 12.4 C29.8 16 30.4 22 30 30" {...s.detail} />,
+      <rect key="4" x="9.5" y="34.5" width="26" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+  b: (s) => [
+      <path key="0" d="M15.5 35 C16 30.5 18.6 27.8 19 25 H26 C26.4 27.8 29 30.5 29.5 35 Z" {...s.shape} />,
+      <rect key="1" x="15.75" y="21.5" width="13.5" height="3.75" rx="1.85" {...s.shape} />,
+      <path key="2" d="M22.5 6.8 C28.4 10.8 30.4 16 27.7 21.6 H17.3 C14.6 16 16.6 10.8 22.5 6.8 Z" {...s.shape} />,
+      <circle key="3" cx="22.5" cy="5" r="2.5" {...s.shape} />,
+      <path key="4" d="M25.6 11.6 L21.2 17.2" {...s.detail} />,
+      <rect key="5" x="11" y="34.5" width="23" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+  r: (s) => [
+      <path key="0" d="M13.6 35 L15.2 20.5 H29.8 L31.4 35 Z" {...s.shape} />,
+      <path key="1" d="M11.75 21 V9.5 H16.4 V13.2 H20.3 V9.5 H24.7 V13.2 H28.6 V9.5 H33.25 V21 Z" {...s.shape} />,
+      <path key="2" d="M14.3 30 H30.7" {...s.detail} />,
+      <rect key="3" x="9.5" y="34.5" width="26" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+  q: (s) => [
+      <path key="0" d="M13.6 35 L10.6 15.2 L14.6 24 L16.6 12.2 L19.6 23 L22.5 10.2 L25.4 23 L28.4 12.2 L30.4 24 L34.4 15.2 L31.4 35 Z" {...s.shape} />,
+      <circle key="1" cx="10.6" cy="13.6" r="2.2" {...s.shape} />,
+      <circle key="2" cx="16.6" cy="10.6" r="2.2" {...s.shape} />,
+      <circle key="3" cx="22.5" cy="8.4" r="2.3" {...s.shape} />,
+      <circle key="4" cx="28.4" cy="10.6" r="2.2" {...s.shape} />,
+      <circle key="5" cx="34.4" cy="13.6" r="2.2" {...s.shape} />,
+      <path key="6" d="M13.4 30 H31.6" {...s.detail} />,
+      <rect key="7" x="10" y="34.5" width="25" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+  k: (s) => [
+      <rect key="0" x="21" y="3.6" width="3" height="14.5" rx="0.9" {...s.shape} />,
+      <rect key="1" x="17.3" y="6.9" width="10.4" height="3.1" rx="0.9" {...s.shape} />,
+      <path key="2" d="M13.6 35 C13.6 28.5 11 24.4 12 19.8 C13 16.5 17.4 15.6 22.5 18.6 C27.6 15.6 32 16.5 33 19.8 C34 24.4 31.4 28.5 31.4 35 Z" {...s.shape} />,
+      <path key="3" d="M13.6 30 H31.4" {...s.detail} />,
+      <rect key="4" x="10" y="34.5" width="25" height="5.5" rx="2.2" {...s.shape} />,
+  ],
+};
+
+const NAMES: Record<PieceSymbol, string> = {
+  p: 'pawn',
+  n: 'knight',
+  b: 'bishop',
+  r: 'rook',
+  q: 'queen',
+  k: 'king',
+};
+
 export const ChessPieceSvg: React.FC<PieceProps> = ({ type, color, className = 'w-full h-full' }) => {
-  const isWhite = color === 'w';
-  const fill = isWhite ? '#fffdf8' : '#262629';
-  const stroke = isWhite ? '#27272a' : '#111113';
-  const innerStroke = isWhite ? '#27272a' : '#d4d4d8';
-
-  switch (type) {
-    case 'p':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} pawn`}>
-          <path
-            d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-
-    case 'r':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} rook`}>
-          <g
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5" />
-            <path d="M34 14l-3 3H14l-3-3" />
-            <path d="M31 17v12.5H14V17" />
-            <path d="M31 29.5l1.5 2.5h-20l1.5-2.5" />
-            {!isWhite && (
-              <>
-                <path d="M14 16.5h17" stroke={innerStroke} strokeWidth="1" fill="none" />
-                <path d="M14 29.5h17" stroke={innerStroke} strokeWidth="1" fill="none" />
-                <path d="M12.5 32h20" stroke={innerStroke} strokeWidth="1" fill="none" />
-              </>
-            )}
-          </g>
-        </svg>
-      );
-
-    case 'n':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} knight`}>
-          <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" />
-            <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" />
-            <circle cx="15" cy="15.5" r="0.9" fill={innerStroke} stroke={innerStroke} />
-            <path
-              d="M9.5 25.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z"
-              fill={innerStroke}
-              stroke={innerStroke}
-            />
-          </g>
-        </svg>
-      );
-
-    case 'b':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} bishop`}>
-          <g fill="none" fillRule="evenodd" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <g fill={fill} strokeLinecap="butt">
-              <path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z" />
-              <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z" />
-              <path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z" />
-            </g>
-            <path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke={innerStroke} strokeLinejoin="miter" />
-          </g>
-        </svg>
-      );
-
-    case 'q':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} queen`}>
-          <g fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="6" cy="12" r="2.75" />
-            <circle cx="14" cy="9" r="2.75" />
-            <circle cx="22.5" cy="8" r="2.75" />
-            <circle cx="31" cy="9" r="2.75" />
-            <circle cx="39" cy="12" r="2.75" />
-            <path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" />
-            <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" />
-            <path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke={innerStroke} />
-          </g>
-        </svg>
-      );
-
-    case 'k':
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-label={`${color} king`}>
-          <g fill="none" fillRule="evenodd" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M22.5 11.63V6M20 8h5" stroke={stroke} strokeLinejoin="miter" />
-            <path
-              d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"
-              fill={fill}
-              strokeLinecap="butt"
-              strokeLinejoin="miter"
-            />
-            <path
-              d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"
-              fill={fill}
-            />
-            <path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" stroke={innerStroke} />
-          </g>
-        </svg>
-      );
-  }
+  const c = PALETTE[color];
+  const shape: Paint = { fill: c.fill, stroke: c.stroke, strokeWidth: STROKE, strokeLinejoin: 'round' };
+  const detail: Paint = { fill: 'none', stroke: c.detail, strokeWidth: STROKE, strokeLinecap: 'round' };
+  const dot: Paint = { fill: c.detail };
+  return (
+    <svg viewBox="0 0 45 45" className={className} aria-label={`${color === 'w' ? 'white' : 'black'} ${NAMES[type]}`}>
+      {PIECES[type]({ shape, detail, dot })}
+    </svg>
+  );
 };

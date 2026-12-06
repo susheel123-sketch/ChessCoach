@@ -316,8 +316,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Interactive Puzzle Board */}
-          <div className="lg:col-span-6">
-            <div className="mx-auto w-full max-w-[500px]">
+          <div className="lg:col-span-7">
+            <div className="mx-auto w-full max-w-[640px]">
               <ChessBoard
                 fen={activeFen}
                 orientation={currentPuzzle.userColor}
@@ -337,7 +337,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
           </div>
 
           {/* Puzzle Prompt & Coaching Controls */}
-          <div className="flex flex-col gap-4 lg:col-span-6">
+          <div className="flex flex-col gap-4 lg:col-span-5">
             <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-stone-400">
