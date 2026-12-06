@@ -87,6 +87,8 @@ export interface AnalyzedGame {
   analyzedAt: number;
   depth: number;
   moves: AnalyzedMove[];
+  /** Version of the explanation rules used for `reason`/`category` (missing = old version). */
+  explainVersion?: number;
   accuracy: number;
   counts: {
     inaccuracy: number;

@@ -1,4 +1,5 @@
 import type { AnalyzedGame, GameRecord } from '../types/chess';
+import { EXPLANATION_VERSION, refreshExplanations } from '../analysis/mistakeAnalyzer';
 
 /*
  * Everything here lives in the browser's localStorage, so it survives reloads
@@ -102,7 +103,19 @@ function migrateV1(gameId: string): AnalyzedGame | null {
 }
 
 export function loadCachedAnalysis(gameId: string): AnalyzedGame | null {
-  return readJson<AnalyzedGame>(`${ANALYSIS_PREFIX}${gameId}`) ?? migrateV1(gameId);
+  const cached = readJson<AnalyzedGame>(`${ANALYSIS_PREFIX}${gameId}`) ?? migrateV1(gameId);
+  if (!cached) return null;
+  // Saved with older explanation rules: regenerate the text and save the upgrade.
+  if ((cached.explainVersion ?? 1) < EXPLANATION_VERSION) {
+    const upgraded = refreshExplanations(cached);
+    try {
+      localStorage.setItem(`${ANALYSIS_PREFIX}${gameId}`, JSON.stringify(upgraded));
+    } catch {
+      // Couldn't save the upgrade; it will simply be redone next load.
+    }
+    return upgraded;
+  }
+  return cached;
 }
 
 /**

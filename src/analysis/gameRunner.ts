@@ -16,7 +16,7 @@ import {
   evalToWinPercent,
   uciToSan,
 } from './chessHelpers';
-import { classifySeverity, explainMistake } from './mistakeAnalyzer';
+import { EXPLANATION_VERSION, classifySeverity, explainMistake } from './mistakeAnalyzer';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -114,6 +114,7 @@ export async function analyzeGame(
         evalAfter: resAfter.eval,
         mover: mv.color,
         severity,
+        isUserMove,
       });
       category = explained.category;
       reason = explained.reason;
@@ -172,6 +173,7 @@ export async function analyzeGame(
   return {
     gameId: game.id,
     analyzedAt: Date.now(),
+    explainVersion: EXPLANATION_VERSION,
     depth,
     moves,
     accuracy,
