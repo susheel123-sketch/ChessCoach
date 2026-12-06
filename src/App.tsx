@@ -429,6 +429,23 @@ export function App() {
         )}
       </main>
 
+      {/* Credits (required by the piece set's CC BY-NC-SA licence) */}
+      <footer className="mx-auto max-w-7xl px-4 pt-8 pb-4 text-center text-[11px] text-stone-500 sm:px-6">
+        Pieces:{' '}
+        <a className="underline hover:text-stone-700" href="https://github.com/lichess-org/lila/tree/master/public/piece/maestro" target="_blank" rel="noreferrer">
+          Maestro
+        </a>{' '}
+        by sadsnake1 (
+        <a className="underline hover:text-stone-700" href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">
+          CC BY-NC-SA 4.0
+        </a>
+        ) · Engine:{' '}
+        <a className="underline hover:text-stone-700" href="https://stockfishchess.org" target="_blank" rel="noreferrer">
+          Stockfish
+        </a>{' '}
+        (GPL-3.0)
+      </footer>
+
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
