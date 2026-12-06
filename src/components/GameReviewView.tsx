@@ -38,6 +38,7 @@ import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { EngineLinesPanel } from './EngineLinesPanel';
 import { useLiveAnalysis } from '../engine/useLiveAnalysis';
+import { labelVariationMoves } from '../analysis/moveQuality';
 import { CategoryBadge, NOTABLE_QUALITIES, QUALITY_ORDER, QUALITY_STYLES, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
 
 interface GameReviewViewProps {
@@ -362,11 +363,20 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
   const nextMistake =
     userMistakes.find((m) => m.ply > activeMainPlyForMistakes) ?? null;
 
+  // Labels (brilliant, best, ... blunder) for the moves played in explore mode
+  const variationQualities = variation ? labelVariationMoves(variation) : [];
+  const currentVarQuality =
+    variation && variation.cursor > 0 ? variationQualities[variation.cursor - 1] ?? null : null;
+
   // Build arrows & board badge
   const arrows: BoardArrow[] = [];
   let badge: BoardBadge | null = null;
 
   if (variation) {
+    if (currentVarMove && currentVarQuality) {
+      const style = QUALITY_STYLES[currentVarQuality];
+      badge = { square: currentVarMove.to, label: style.symbol, bgClass: style.boardBg };
+    }
     const activeBestUci = currentVarMove
       ? currentVarMove.bestMoveUci
       : variation.branchBestMoveUci;
@@ -852,6 +862,13 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
                         <span className="text-base font-bold text-stone-900">
                           {currentVarMove.moveNumber}
                           {currentVarMove.color === 'w' ? '.' : '...'} {currentVarMove.san}
+                          {currentVarQuality && (
+                            <span
+                              className={`ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 align-middle text-[11px] font-bold text-white ${QUALITY_STYLES[currentVarQuality].boardBg}`}
+                            >
+                              {QUALITY_STYLES[currentVarQuality].symbol} {QUALITY_STYLES[currentVarQuality].label}
+                            </span>
+                          )}
                         </span>
                         <span className="text-xs font-semibold tabular-nums text-indigo-700">
                           {currentVarMove.isEvaluating ? (
@@ -1246,6 +1263,14 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
                         {mv.moveNumber}
                         {mv.color === 'w' ? '.' : '...'} {mv.san}
                       </span>
+                      {variationQualities[idx] && (
+                        <span
+                          title={QUALITY_STYLES[variationQualities[idx]!].label}
+                          className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-extrabold text-white ${QUALITY_STYLES[variationQualities[idx]!].boardBg}`}
+                        >
+                          {QUALITY_STYLES[variationQualities[idx]!].symbol}
+                        </span>
+                      )}
                       <span
                         className={`text-[10px] font-bold tabular-nums ${
                           active ? 'text-indigo-100' : 'text-indigo-500'
