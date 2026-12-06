@@ -1,0 +1,8 @@
+Maestro chess pieces
+Author: sadsnake1 (https://github.com/sadsnake1)
+Source: Lichess (https://github.com/lichess-org/lila/tree/master/public/piece/maestro)
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+         https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The files in this folder are used unchanged.
+Non-commercial use only: if ChessCoach is ever monetised, replace this piece set.
