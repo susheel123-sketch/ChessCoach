@@ -36,6 +36,8 @@ import type { BoardThemeId } from './boardThemes';
 import { BoardThemePicker } from './BoardThemePicker';
 import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
+import { EngineLinesPanel } from './EngineLinesPanel';
+import { useLiveAnalysis } from '../engine/useLiveAnalysis';
 import { CategoryBadge, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
 
 interface GameReviewViewProps {
@@ -65,7 +67,33 @@ interface UnanalyzedMoveItem {
   isUserMove: boolean;
 }
 
-export const GameReviewView: React.FC<GameReviewViewProps> = ({
+// The outer component only handles the "no game yet" case, so every hook in
+// GameReviewBody always runs in the same order (React's Rules of Hooks).
+export const GameReviewView: React.FC<GameReviewViewProps> = (props) => {
+  const game = props.selectedGame ?? props.games[0] ?? null;
+  if (!game) {
+    return (
+      <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
+        <p className="text-sm text-stone-600">
+          Fetch your games or load demo games first to review them on the interactive board.
+        </p>
+        <button
+          type="button"
+          onClick={props.onBackToGames}
+          className="mt-4 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+        >
+          Go to Games
+        </button>
+      </div>
+    );
+  }
+  return <GameReviewBody {...props} />;
+};
+
+const LIVE_ENGINE_KEY = 'chesscoach.liveEngine';
+const LIVE_ENGINE_DEPTH = 16;
+
+const GameReviewBody: React.FC<GameReviewViewProps> = ({
   games,
   selectedGame,
   analyzedMap,
@@ -84,10 +112,28 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [exploreEnabled, setExploreEnabled] = useState(true);
   const [variation, setVariation] = useState<VariationState | null>(null);
   const [preselect, setPreselect] = useState<{ fen: string; square: Square } | null>(null);
+  const [liveEnabled, setLiveEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LIVE_ENGINE_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const toggleLive = () => {
+    setLiveEnabled((on) => {
+      try {
+        localStorage.setItem(LIVE_ENGINE_KEY, on ? 'off' : 'on');
+      } catch {
+        // storage unavailable: setting just won't be remembered
+      }
+      return !on;
+    });
+  };
   const activeGameIdRef = useRef<string | null>(null);
   const soundInitRef = useRef<{ gameId: string | null; fen: string } | null>(null);
 
-  const game = selectedGame ?? games[0] ?? null;
+  // Never null here: GameReviewView only renders the body when a game exists.
+  const game = (selectedGame ?? games[0]) as GameRecord;
   const analysis = game ? analyzedMap[game.id] ?? null : null;
 
   // Reset ply & variation when game changes
@@ -214,22 +260,6 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [totalPlies, variation]);
 
-  if (!game) {
-    return (
-      <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
-        <p className="text-sm text-stone-600">
-          Fetch your games or load demo games first to review them on the interactive board.
-        </p>
-        <button
-          type="button"
-          onClick={onBackToGames}
-          className="mt-4 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
-        >
-          Go to Games
-        </button>
-      </div>
-    );
-  }
 
   const orientation: Color = flipped
     ? game.userColor === 'w'
@@ -286,6 +316,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       ? currentVarMove.evalAfter ?? variation.branchEval
       : variation.branchEval
     : mainEval;
+
+  // Live multi-line engine for the position on the board. Paused while the
+  // full-game analysis runs so the two don't fight over the CPU.
+  const liveAnalysis = useLiveAnalysis(currentFen, liveEnabled && !isAnalyzing, LIVE_ENGINE_DEPTH, 3);
+  const liveBest = liveAnalysis?.lines[0] ?? null;
+  const evalBarValue = liveBest ? liveBest.eval : currentEval;
 
   // Play piece move sound whenever the active board position changes within the same game
   useEffect(() => {
@@ -398,6 +434,55 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     }
   };
 
+  const handlePlayLine = (pvUci: string[], index: number) => {
+    if (!exploreEnabled) return;
+    let v = variation;
+    let p = safePly;
+    const fensToEval: string[] = [];
+
+    for (const uci of pvUci.slice(0, index + 1)) {
+      const move = uciToMoveObj(uci);
+      if (!move) break;
+
+      let branchBestMoveUci: string | null = null;
+      let branchBestMoveSan: string | null = null;
+      let branchEval = null;
+      if (!v && analysis) {
+        const next = analysis.moves[p];
+        branchBestMoveUci = next?.bestMoveUci || null;
+        branchBestMoveSan = next?.bestMoveSan || null;
+        branchEval = p > 0 ? analysis.moves[p - 1].evalAfter : analysis.moves[0]?.evalBefore ?? null;
+      }
+
+      const res = applyExploreMove({
+        mainMoves: mainMovesRef,
+        mainPly: p,
+        variation: v,
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion,
+        branchEval,
+        branchBestMoveUci,
+        branchBestMoveSan,
+      });
+      if (res.kind === 'illegal') break;
+      if (res.kind === 'advance_main') {
+        v = null;
+        p = res.nextPly;
+        continue;
+      }
+      v = res.variation;
+      if (res.needsEvalForMoveIndex !== null) {
+        const m = v.moves[res.needsEvalForMoveIndex];
+        if (m) fensToEval.push(m.fenAfter);
+      }
+    }
+
+    setVariation(v);
+    setPly(p);
+    fensToEval.forEach((f) => evaluateVariationFen(f, game.id));
+  };
+
   const handleBackToGame = () => {
     if (!variation) return;
     const res = exitVariation(variation);
@@ -457,7 +542,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     ? variation.cursor < variation.moves.length
     : safePly < totalPlies;
 
-  const showEvalBar = Boolean(analysis || variation);
+  const showEvalBar = Boolean(analysis || variation || liveEnabled);
 
   return (
     <div className="space-y-4">
@@ -552,7 +637,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
             {showEvalBar && (
-              <EvalBar evalData={currentEval} orientation={orientation} />
+              <EvalBar evalData={evalBarValue} orientation={orientation} />
             )}
             <div className="mx-auto w-full max-w-[500px] flex-1">
               <ChessBoard
@@ -694,8 +779,17 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Coach Mistake Card + Jump Pills + Move List + Your Line */}
+        {/* Right: Engine lines + Coach Mistake Card + Jump Pills + Move List + Your Line */}
         <div className="flex flex-col gap-4 lg:col-span-6">
+          <EngineLinesPanel
+            fen={currentFen}
+            enabled={liveEnabled}
+            onToggle={toggleLive}
+            analysis={liveAnalysis}
+            paused={isAnalyzing}
+            onPlayLine={exploreEnabled ? handlePlayLine : undefined}
+          />
+
           {/* Coach / Explore Feedback Card */}
           <div
             className={`rounded-2xl border p-4 shadow-xs ${
