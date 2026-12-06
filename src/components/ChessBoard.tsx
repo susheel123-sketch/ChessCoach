@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import { ChessPieceSvg } from './ChessPieces';
 import { BOARD_THEMES, type BoardThemeId } from './boardThemes';
+import { BoardArrowsLayer, type LayerArrow, type LayerCircle } from './BoardArrowsLayer';
+import { colorFromModifiers } from './arrowGeometry';
 
 export interface BoardArrow {
   from: string;
@@ -43,19 +45,6 @@ interface DragState {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 
-function squareToPercent(square: string, orientation: Color): { x: number; y: number } | null {
-  if (!square || square.length < 2) return null;
-  const fIdx = FILES.indexOf(square[0]);
-  const rIdx = RANKS.indexOf(square[1]);
-  if (fIdx === -1 || rIdx === -1) return null;
-  const col = orientation === 'w' ? fIdx : 7 - fIdx;
-  const row = orientation === 'w' ? rIdx : 7 - rIdx;
-  return {
-    x: col * 12.5 + 6.25,
-    y: row * 12.5 + 6.25,
-  };
-}
-
 function coordsToSquare(
   clientX: number,
   clientY: number,
@@ -72,13 +61,6 @@ function coordsToSquare(
   const rank = orientation === 'w' ? RANKS[row] : RANKS[7 - row];
   return `${file}${rank}` as Square;
 }
-
-const ARROW_COLORS: Record<BoardArrow['color'], string> = {
-  green: 'rgba(16, 185, 129, 0.88)',
-  red: 'rgba(239, 68, 68, 0.88)',
-  amber: 'rgba(245, 158, 11, 0.88)',
-  blue: 'rgba(59, 130, 246, 0.88)',
-};
 
 export const ChessBoard: React.FC<ChessBoardProps> = ({
   fen,
@@ -99,6 +81,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+
+  // Arrows / circles the user draws with the right mouse button (cleared on new position or left click).
+  const [userArrows, setUserArrows] = useState<LayerArrow[]>([]);
+  const [userCircles, setUserCircles] = useState<LayerCircle[]>([]);
+  const [drawing, setDrawing] = useState<LayerArrow | null>(null);
 
   const activeTheme = BOARD_THEMES[theme] ?? BOARD_THEMES.walnut;
 
@@ -127,7 +114,53 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     setSelectedSquare(preselect && preselect.fen === fen ? preselect.square : null);
     setPendingPromotion(null);
     setDragState(null);
+    setUserArrows([]);
+    setUserCircles([]);
+    setDrawing(null);
   }
+
+  // Right-button drawing: follow the mouse, then add/remove the arrow or circle on release.
+  useEffect(() => {
+    if (!drawing) return;
+
+    const handleMove = (e: PointerEvent) => {
+      const rect = boardRef.current?.getBoundingClientRect();
+      const sq = rect ? coordsToSquare(e.clientX, e.clientY, rect, orientation) : null;
+      if (sq) setDrawing((prev) => (prev && prev.to !== sq ? { ...prev, to: sq } : prev));
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      const rect = boardRef.current?.getBoundingClientRect();
+      const sq = rect ? coordsToSquare(e.clientX, e.clientY, rect, orientation) : null;
+      const finished = drawing;
+      setDrawing(null);
+      if (!sq) return; // released outside the board: cancel
+      if (sq === finished.from) {
+        setUserCircles((prev) => {
+          const exists = prev.find((c) => c.square === sq && c.color === finished.color);
+          const others = prev.filter((c) => c.square !== sq);
+          return exists ? others : [...others, { square: sq, color: finished.color }];
+        });
+      } else {
+        setUserArrows((prev) => {
+          const exists = prev.find(
+            (a) => a.from === finished.from && a.to === sq && a.color === finished.color
+          );
+          const others = prev.filter((a) => !(a.from === finished.from && a.to === sq));
+          return exists ? others : [...others, { from: finished.from, to: sq, color: finished.color }];
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, [drawing, orientation]);
 
   // Handle pointer move / pointer up for drag-and-drop
   useEffect(() => {
@@ -242,6 +275,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, sq: Square) => {
+    // Right mouse button: start drawing an arrow (or a circle if released on the same square).
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      e.preventDefault();
+      setDrawing({ from: sq, to: sq, color: colorFromModifiers(e) });
+      return;
+    }
+    // Left click clears your drawings, like on Lichess.
+    if (e.button === 0 && (userArrows.length > 0 || userCircles.length > 0)) {
+      setUserArrows([]);
+      setUserCircles([]);
+    }
+
     if (!interactive || !onUserMove) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
@@ -274,6 +319,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       <div
         ref={boardRef}
         className="relative aspect-square w-full select-none overflow-hidden rounded-lg ring-1 ring-black/25"
+        onContextMenu={(e) => e.preventDefault()}
       >
         <div className="grid h-full w-full grid-cols-8 grid-rows-8">
           {orderedRanks.map((rank, rIdx) =>
@@ -412,53 +458,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           }}
         />
 
-        {/* SVG Arrow Overlay */}
-        {arrows.length > 0 && (
-          <svg
-            viewBox="0 0 100 100"
-            className="pointer-events-none absolute inset-0 z-20 h-full w-full"
-            style={{ filter: 'drop-shadow(0 1px 1.5px rgba(0,0,0,0.28))' }}
-          >
-            <defs>
-              {(['green', 'red', 'amber', 'blue'] as const).map((colorKey) => (
-                <marker
-                  key={colorKey}
-                  id={`arrowhead-${colorKey}`}
-                  markerWidth="4"
-                  markerHeight="4"
-                  refX="2.4"
-                  refY="2"
-                  orient="auto"
-                >
-                  <path d="M0,0.4 L3.2,2 L0,3.6 Z" fill={ARROW_COLORS[colorKey]} />
-                </marker>
-              ))}
-            </defs>
-            {arrows.map((arrow, idx) => {
-              const p1 = squareToPercent(arrow.from, orientation);
-              const p2 = squareToPercent(arrow.to, orientation);
-              if (!p1 || !p2) return null;
-              const dx = p2.x - p1.x;
-              const dy = p2.y - p1.y;
-              const len = Math.hypot(dx, dy) || 1;
-              const endX = p2.x - (dx / len) * 2.1;
-              const endY = p2.y - (dy / len) * 2.1;
-              return (
-                <line
-                  key={`${arrow.from}-${arrow.to}-${idx}`}
-                  x1={p1.x}
-                  y1={p1.y}
-                  x2={endX}
-                  y2={endY}
-                  stroke={ARROW_COLORS[arrow.color]}
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  markerEnd={`url(#arrowhead-${arrow.color})`}
-                />
-              );
-            })}
-          </svg>
-        )}
+        {/* Arrows: engine/coach arrows from props plus the user's own drawings */}
+        <BoardArrowsLayer
+          orientation={orientation}
+          arrows={[...arrows, ...userArrows]}
+          circles={userCircles}
+          preview={drawing && drawing.to !== drawing.from ? drawing : null}
+        />
 
         {/* Floating Dragged Piece */}
         {dragState?.active && (
