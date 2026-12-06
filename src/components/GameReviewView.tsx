@@ -639,7 +639,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
             {showEvalBar && (
               <EvalBar evalData={evalBarValue} orientation={orientation} />
             )}
-            <div className="mx-auto w-full max-w-[540px] flex-1">
+            <div className="mx-auto w-full max-w-[480px] flex-1">
               <ChessBoard
                 fen={currentFen}
                 orientation={orientation}

@@ -317,7 +317,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Interactive Puzzle Board */}
           <div className="lg:col-span-6">
-            <div className="mx-auto w-full max-w-[540px]">
+            <div className="mx-auto w-full max-w-[480px]">
               <ChessBoard
                 fen={activeFen}
                 orientation={currentPuzzle.userColor}
