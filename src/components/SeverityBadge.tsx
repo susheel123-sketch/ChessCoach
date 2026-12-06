@@ -1,5 +1,5 @@
 import React from 'react';
-import type { MistakeCategory, MistakeSeverity } from '../types/chess';
+import type { MistakeCategory, MistakeSeverity, MoveQuality } from '../types/chess';
 import { CATEGORY_LABELS } from '../analysis/gameRunner';
 
 export const SEVERITY_STYLES: Record<
@@ -28,6 +28,35 @@ export const SEVERITY_STYLES: Record<
     borderClass: 'border-rose-300 bg-rose-50/70',
   },
 };
+
+/** Chess.com-style labels for every move (board badge, move list, summary). */
+export const QUALITY_STYLES: Record<
+  MoveQuality,
+  { symbol: string; label: string; boardBg: string; textClass: string }
+> = {
+  brilliant: { symbol: '!!', label: 'Brilliant', boardBg: 'bg-[#1d9e8f]', textClass: 'text-[#13796d]' },
+  best: { symbol: '★', label: 'Best', boardBg: 'bg-[#5f9136]', textClass: 'text-[#4a7429]' },
+  excellent: { symbol: '✓', label: 'Excellent', boardBg: 'bg-[#7fa344]', textClass: 'text-[#5f7e2e]' },
+  good: { symbol: '✓', label: 'Good', boardBg: 'bg-[#8f9a78]', textClass: 'text-[#6c7558]' },
+  inaccuracy: { symbol: '?!', label: 'Inaccuracy', boardBg: 'bg-sky-500', textClass: 'text-sky-700' },
+  mistake: { symbol: '?', label: 'Mistake', boardBg: 'bg-amber-500', textClass: 'text-amber-700' },
+  miss: { symbol: '✗', label: 'Miss', boardBg: 'bg-[#c4573f]', textClass: 'text-[#a3432e]' },
+  blunder: { symbol: '??', label: 'Blunder', boardBg: 'bg-rose-600', textClass: 'text-rose-700' },
+};
+
+export const QUALITY_ORDER: MoveQuality[] = [
+  'brilliant',
+  'best',
+  'excellent',
+  'good',
+  'inaccuracy',
+  'mistake',
+  'miss',
+  'blunder',
+];
+
+/** Labels worth flagging in the move list (good/best/excellent would just be noise). */
+export const NOTABLE_QUALITIES = new Set<MoveQuality>(['brilliant', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 
 export const SeverityBadge: React.FC<{ severity: MistakeSeverity; compact?: boolean }> = ({
   severity,

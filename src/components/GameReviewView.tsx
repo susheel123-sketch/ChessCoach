@@ -38,7 +38,7 @@ import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { EngineLinesPanel } from './EngineLinesPanel';
 import { useLiveAnalysis } from '../engine/useLiveAnalysis';
-import { CategoryBadge, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
+import { CategoryBadge, NOTABLE_QUALITIES, QUALITY_ORDER, QUALITY_STYLES, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
 
 interface GameReviewViewProps {
   games: GameRecord[];
@@ -376,14 +376,18 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
         arrows.push({ from: bestObj.from, to: bestObj.to, color: 'green' });
       }
     }
-  } else if (currentAnalyzedMove && currentAnalyzedMove.severity) {
-    const style = SEVERITY_STYLES[currentAnalyzedMove.severity];
-    badge = {
-      square: currentAnalyzedMove.to,
-      label: style.symbol,
-      bgClass: style.boardBg,
-    };
-    if (showBestArrow && currentAnalyzedMove.bestMoveUci) {
+  } else if (currentAnalyzedMove) {
+    // Every analysed move gets its label on the board (brilliant, best, ... blunder).
+    const quality = currentAnalyzedMove.quality ?? currentAnalyzedMove.severity;
+    if (quality) {
+      const style = QUALITY_STYLES[quality];
+      badge = {
+        square: currentAnalyzedMove.to,
+        label: style.symbol,
+        bgClass: style.boardBg,
+      };
+    }
+    if (currentAnalyzedMove.severity && showBestArrow && currentAnalyzedMove.bestMoveUci) {
       const bestObj = uciToMoveObj(currentAnalyzedMove.bestMoveUci);
       if (bestObj && currentAnalyzedMove.bestMoveUci !== currentAnalyzedMove.uci) {
         arrows.push({ from: bestObj.from, to: bestObj.to, color: 'green' });
@@ -998,17 +1002,28 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
             ) : (
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-sm font-bold text-stone-900">
+                  <span className="flex items-center gap-2 text-sm font-bold text-stone-900">
                     {currentAnalyzedMove
                       ? `${currentAnalyzedMove.moveNumber}${
                           currentAnalyzedMove.color === 'w' ? '.' : '...'
                         } ${currentAnalyzedMove.san}`
                       : 'Starting position'}
+                    {currentAnalyzedMove?.quality && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${QUALITY_STYLES[currentAnalyzedMove.quality].boardBg}`}
+                      >
+                        {QUALITY_STYLES[currentAnalyzedMove.quality].symbol} {QUALITY_STYLES[currentAnalyzedMove.quality].label}
+                      </span>
+                    )}
                   </span>
                   <p className="mt-0.5 text-xs text-stone-500">
-                    {currentAnalyzedMove
-                      ? 'Solid move — drag or tap pieces on the board to try an alternative line.'
-                      : 'Step forward, jump to a mistake, or play moves on the board to explore.'}
+                    {!currentAnalyzedMove
+                      ? 'Step forward, jump to a mistake, or play moves on the board to explore.'
+                      : currentAnalyzedMove.quality === 'brilliant'
+                      ? 'A strong sacrifice: the piece can be taken, but the engine says it works.'
+                      : currentAnalyzedMove.quality === 'best'
+                      ? "The engine's top move. Drag or tap pieces to try other ideas."
+                      : 'A good move. Drag or tap pieces on the board to try an alternative line.'}
                   </p>
                 </div>
                 {currentEval && (
@@ -1019,6 +1034,42 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Move quality summary: how many brilliant / best / ... / blunder moves each side played */}
+          {analysis && analysis.moves.some((m) => m.quality) && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+              <div className="mb-2 grid grid-cols-[1fr_3.5rem_3.5rem] items-center text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                <span>Move quality</span>
+                <span className="text-center">You</span>
+                <span className="text-center">Opp.</span>
+              </div>
+              <div className="space-y-0.5">
+                {QUALITY_ORDER.map((q) => {
+                  const mine = analysis.moves.filter((m) => m.isUserMove && m.quality === q).length;
+                  const theirs = analysis.moves.filter((m) => !m.isUserMove && m.quality === q).length;
+                  const style = QUALITY_STYLES[q];
+                  return (
+                    <div key={q} className="grid grid-cols-[1fr_3.5rem_3.5rem] items-center text-xs">
+                      <span className="flex items-center gap-2 text-stone-700">
+                        <span
+                          className={`inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[10px] font-extrabold text-white ${style.boardBg}`}
+                        >
+                          {style.symbol}
+                        </span>
+                        {style.label}
+                      </span>
+                      <span className={`text-center font-bold tabular-nums ${mine ? style.textClass : 'text-stone-300'}`}>
+                        {mine}
+                      </span>
+                      <span className={`text-center font-bold tabular-nums ${theirs ? style.textClass : 'text-stone-300'}`}>
+                        {theirs}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Quick Jump to Your Mistakes */}
           {analysis && (
@@ -1090,7 +1141,9 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
                       const active = !variation && safePly === mv.ply;
                       const isBranchOrigin =
                         variation !== null && variation.branchPly === mv.ply;
-                      const sym = sev ? SEVERITY_STYLES[sev].symbol : '';
+                      const quality = 'severity' in mv ? ((mv as AnalyzedMove).quality ?? sev) : null;
+                      const notable = quality && NOTABLE_QUALITIES.has(quality) ? quality : null;
+                      const sym = notable ? QUALITY_STYLES[notable].symbol : '';
 
                       return (
                         <button
@@ -1115,7 +1168,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
                           {sym && (
                             <span
                               className={`ml-1 text-[10px] font-extrabold ${
-                                active ? 'text-white' : ''
+                                active ? 'text-white' : notable ? QUALITY_STYLES[notable].textClass : ''
                               }`}
                             >
                               {sym}
