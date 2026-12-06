@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Crown,
@@ -14,6 +14,10 @@ import { fetchPlayerGames } from './services/gameFetcher';
 import { SAMPLE_GAMES, SAMPLE_USERNAME } from './data/sampleGames';
 import {
   loadAllCachedAnalyses,
+  loadSavedDepth,
+  loadSavedGames,
+  saveDepth,
+  saveGames,
   loadSolvedPuzzleIds,
   saveCachedAnalysis,
   saveSolvedPuzzleIds,
@@ -27,6 +31,7 @@ import {
 import {
   isSoundEnabled,
   playChessSound,
+  preloadChessSounds,
   setSoundEnabled as persistSoundEnabled,
 } from './utils/soundEffects';
 import { GamesSection } from './components/GamesSection';
@@ -48,12 +53,15 @@ export function App() {
     limit: 10,
   });
 
-  const [games, setGames] = useState<GameRecord[]>([]);
+  // Restore the last game list, depth and saved analyses so nothing is lost on reload.
+  const [games, setGames] = useState<GameRecord[]>(() => loadSavedGames());
   const [isFetching, setIsFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  const [depth, setDepth] = useState<number>(11);
-  const [analyzedMap, setAnalyzedMap] = useState<Record<string, AnalyzedGame>>({});
+  const [depth, setDepth] = useState<number>(() => loadSavedDepth(11));
+  const [analyzedMap, setAnalyzedMap] = useState<Record<string, AnalyzedGame>>(() =>
+    loadAllCachedAnalyses(loadSavedGames().map((g) => g.id))
+  );
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState<{
     currentGameIndex: number;
@@ -64,11 +72,28 @@ export function App() {
   } | null>(null);
   const cancelRef = useRef(false);
 
-  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(
+    () => loadSavedGames()[0]?.id ?? null
+  );
   const [practicePuzzleId, setPracticePuzzleId] = useState<string | null>(null);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(() => loadSolvedPuzzleIds());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
+
+  // Browsers only allow audio after the user interacts, so load sounds on the first tap/click.
+  useEffect(() => {
+    const unlock = () => {
+      void preloadChessSounds();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const handleToggleSound = () => {
     const next = !soundOn;
@@ -91,10 +116,8 @@ export function App() {
 
   const applyFetchedGames = (loaded: GameRecord[]) => {
     setGames(loaded);
-    const cached = loadAllCachedAnalyses(
-      loaded.map((g) => g.id),
-      depth
-    );
+    saveGames(loaded);
+    const cached = loadAllCachedAnalyses(loaded.map((g) => g.id));
     setAnalyzedMap((prev) => ({ ...prev, ...cached }));
     if (loaded.length > 0) {
       setSelectedGameId(loaded[0].id);
@@ -170,7 +193,11 @@ export function App() {
           () => cancelRef.current
         );
 
-        saveCachedAnalysis(result);
+        if (!saveCachedAnalysis(result)) {
+          setFetchError(
+            'Analysis finished, but your browser storage is full, so it will not be remembered after a reload.'
+          );
+        }
         setAnalyzedMap((prev) => ({ ...prev, [g.id]: result }));
       }
     } catch (err) {
@@ -203,12 +230,8 @@ export function App() {
 
   const handleChangeDepth = (nextDepth: number) => {
     setDepth(nextDepth);
-    // Load any cached analyses at the newly selected depth
-    const cached = loadAllCachedAnalyses(
-      games.map((g) => g.id),
-      nextDepth
-    );
-    setAnalyzedMap(cached);
+    saveDepth(nextDepth);
+    // Analyses are kept regardless of depth: a game analysed once stays analysed.
   };
 
   const handleMarkSolved = (puzzleId: string) => {
@@ -255,19 +278,19 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-20 sm:pb-10">
+    <div className="min-h-screen pb-20 sm:pb-10">
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+      <header className="walnut-bar brass-rule sticky top-0 z-30">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-xs">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-b from-[#e3c47a] to-[#a67c2e] text-[#2a1d12] shadow-[0_0_0_2px_#2e2016,0_0_0_3px_#b0852f]">
               <Crown className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold tracking-tight text-stone-900 sm:text-lg">
+              <h1 className="text-lg font-bold tracking-wide text-[#f3e6c8] sm:text-xl">
                 ChessCoach
               </h1>
-              <p className="hidden text-[11px] text-stone-500 sm:block">
+              <p className="hidden text-[11px] italic text-[#c9b38a] sm:block">
                 Free browser Stockfish analysis · Learn from your own games
               </p>
             </div>
@@ -285,8 +308,8 @@ export function App() {
                     onClick={() => setActiveTab(item.id)}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                       active
-                        ? 'bg-emerald-700 text-white shadow-xs'
-                        : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                        ? 'bg-gradient-to-b from-[#d9b66a] to-[#a67c2e] text-[#24180f] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]'
+                        : 'text-[#d8c6a2] hover:bg-white/10 hover:text-[#f8ecd2]'
                     }`}
                   >
                     {item.icon}
@@ -295,8 +318,8 @@ export function App() {
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                           active
-                            ? 'bg-emerald-800 text-emerald-100'
-                            : 'bg-stone-200 text-stone-700'
+                            ? 'bg-[#2e2016] text-[#f0d999]'
+                            : 'bg-white/15 text-[#f3e6c8]'
                         }`}
                       >
                         {item.badge}
@@ -314,11 +337,11 @@ export function App() {
               title={soundOn ? 'Sound: On' : 'Sound: Muted'}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
                 soundOn
-                  ? 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
-                  : 'border-stone-200 bg-stone-100 text-stone-400 hover:text-stone-700'
+                  ? 'border-[#b0852f]/60 bg-white/5 text-[#f3e6c8] hover:bg-white/10'
+                  : 'border-white/15 bg-transparent text-[#a8906c] hover:text-[#f3e6c8]'
               }`}
             >
-              {soundOn ? <Volume2 className="h-4 w-4 text-emerald-700" /> : <VolumeX className="h-4 w-4" />}
+              {soundOn ? <Volume2 className="h-4 w-4 text-[#e3c47a]" /> : <VolumeX className="h-4 w-4" />}
               <span className="hidden md:inline">{soundOn ? 'Sound' : 'Muted'}</span>
             </button>
           </div>
@@ -326,7 +349,7 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
+      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
         {activeTab === 'games' && (
           <GamesSection
             filter={filter}
@@ -409,7 +432,7 @@ export function App() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-stone-200 bg-white/95 backdrop-blur-xs sm:hidden"
+        className="walnut-bar fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t-2 border-[#b0852f] pb-[env(safe-area-inset-bottom)] sm:hidden"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -419,13 +442,13 @@ export function App() {
               type="button"
               onClick={() => setActiveTab(item.id)}
               className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
-                active ? 'text-emerald-700' : 'text-stone-500'
+                active ? 'text-[#e8c877]' : 'text-[#b9a481]'
               }`}
             >
               {item.icon}
               <span className="truncate px-1">{item.label.split(' ')[0]}</span>
               {item.badge !== undefined && (
-                <span className="absolute top-1 right-3 rounded-full bg-stone-200 px-1 text-[9px] font-bold text-stone-700">
+                <span className="absolute top-1 right-3 rounded-full bg-[#b0852f] px-1 text-[9px] font-bold text-[#24180f]">
                   {item.badge}
                 </span>
               )}
