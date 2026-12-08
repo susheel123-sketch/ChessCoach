@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
+import type { EditorGrid } from '../analysis/botGameLogic';
 import { ChessPieceSvg } from './ChessPieces';
 import { BOARD_THEMES, type BoardThemeId } from './boardThemes';
 import { BoardArrowsLayer, type LayerArrow, type LayerCircle } from './BoardArrowsLayer';
@@ -23,6 +24,8 @@ interface ChessBoardProps {
   interactive?: boolean;
   onUserMove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
   onOffTurnPiece?: (sq: Square) => void;
+  onEditorSquareClick?: (sq: Square) => void;
+  editorGrid?: EditorGrid | null;
   preselect?: { fen: string; square: Square } | null;
   lastMove?: { from: string; to: string } | null;
   arrows?: BoardArrow[];
@@ -40,6 +43,7 @@ interface DragState {
   currentY: number;
   active: boolean;
   squareSize: number;
+  hoveredSquare: Square | null;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -68,6 +72,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   interactive = false,
   onUserMove,
   onOffTurnPiece,
+  onEditorSquareClick,
+  editorGrid = null,
   preselect = null,
   lastMove = null,
   arrows = [],
@@ -163,10 +169,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   }, [drawing, orientation]);
 
   // Handle pointer move / pointer up for drag-and-drop
+  const isDragging = dragState !== null;
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDragging) return;
 
     const handlePointerMove = (e: PointerEvent) => {
+      const rect = boardRef.current?.getBoundingClientRect();
+      const hoveredSquare = rect
+        ? coordsToSquare(e.clientX, e.clientY, rect, orientation)
+        : null;
       setDragState((prev) => {
         if (!prev) return null;
         const dist = Math.hypot(e.clientX - prev.startX, e.clientY - prev.startY);
@@ -179,6 +190,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           currentX: e.clientX,
           currentY: e.clientY,
           active: nowActive,
+          hoveredSquare: nowActive ? hoveredSquare : null,
         };
       });
     };
@@ -223,30 +235,26 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
     };
-  }, [dragState !== null, chess, orientation, onUserMove]);
+  }, [isDragging, chess, orientation, onUserMove]);
 
   const orderedRanks = orientation === 'w' ? RANKS : [...RANKS].reverse();
   const orderedFiles = orientation === 'w' ? FILES : [...FILES].reverse();
 
   const checkKingSquare = useMemo(() => {
-    if (!chess.inCheck()) return null;
+    if (editorGrid || !chess.inCheck()) return null;
     const kings = chess.findPiece({ type: 'k', color: chess.turn() });
     return kings[0] ?? null;
-  }, [chess]);
+  }, [chess, editorGrid]);
 
-  const hoveredDragSquare = useMemo(() => {
-    if (!dragState?.active || !boardRef.current) return null;
-    return coordsToSquare(
-      dragState.currentX,
-      dragState.currentY,
-      boardRef.current.getBoundingClientRect(),
-      orientation
-    );
-  }, [dragState, orientation]);
+  const hoveredDragSquare = dragState?.active ? dragState.hoveredSquare : null;
 
   const handleSquareClick = (sq: Square) => {
     if (justDraggedRef.current) {
       justDraggedRef.current = false;
+      return;
+    }
+    if (onEditorSquareClick) {
+      onEditorSquareClick(sq);
       return;
     }
     if (!interactive || !onUserMove) return;
@@ -305,6 +313,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       currentY: e.clientY,
       active: false,
       squareSize,
+      hoveredSquare: null,
     });
   };
 
@@ -328,7 +337,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               const fileNum = FILES.indexOf(file);
               const rankNum = Number(rank);
               const isLight = (fileNum + rankNum) % 2 === 1;
-              const piece = chess.get(sq);
+              const piece = editorGrid ? editorGrid[sq] : chess.get(sq);
 
               const isSelected = selectedSquare === sq;
               const isLastFrom = lastMove?.from === sq;
@@ -355,7 +364,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   className={`relative flex items-center justify-center p-0.5 transition-colors focus:outline-none ${
                     isMovablePiece
                       ? 'touch-none cursor-grab active:cursor-grabbing'
-                      : interactive
+                      : interactive || onEditorSquareClick
                       ? 'cursor-pointer'
                       : 'cursor-default'
                   }`}

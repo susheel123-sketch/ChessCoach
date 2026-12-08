@@ -3,6 +3,7 @@ import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
@@ -52,6 +53,7 @@ interface GameReviewViewProps {
   onSelectGame: (gameId: string) => void;
   onAnalyzeSingle: (game: GameRecord) => void;
   onPracticeMistake: (puzzleId: string) => void;
+  onPlayFromPosition: (fen: string, userColor: Color, label: string) => void;
   onBackToGames: () => void;
 }
 
@@ -105,6 +107,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
   onSelectGame,
   onAnalyzeSingle,
   onPracticeMistake,
+  onPlayFromPosition,
   onBackToGames,
 }) => {
   const [ply, setPly] = useState<number>(0); // 0 = startpos, 1..N = after move N
@@ -592,6 +595,24 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <BoardThemePicker value={boardTheme} onChange={onChangeBoardTheme} />
+
+          <button
+            type="button"
+            onClick={() => {
+              const opp =
+                game.userColor === 'w' ? game.black.username : game.white.username;
+              onPlayFromPosition(
+                currentFen,
+                game.userColor,
+                `vs ${opp} (Move ${Math.max(1, Math.ceil((variation ? variation.branchPly + variation.cursor : safePly) / 2))})`
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            title="Play against the Stockfish bot starting from this exact board position"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>Play vs Bot</span>
+          </button>
 
           <button
             type="button"

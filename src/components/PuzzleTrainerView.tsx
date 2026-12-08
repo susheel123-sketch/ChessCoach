@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Chess, type PieceSymbol, type Square } from 'chess.js';
+import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
+  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -35,6 +36,7 @@ interface PuzzleTrainerViewProps {
   onChangeBoardTheme: (theme: BoardThemeId) => void;
   onAnalyzeAll: () => void;
   onOpenGame: (gameId: string) => void;
+  onPlayFromPosition: (fen: string, userColor: Color, label: string) => void;
   totalGamesFetched: number;
 }
 
@@ -48,6 +50,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   onChangeBoardTheme,
   onAnalyzeAll,
   onOpenGame,
+  onPlayFromPosition,
   totalGamesFetched,
 }) => {
   const [severityFilter, setSeverityFilter] = useState<'all' | MistakeSeverity>('all');
@@ -430,13 +433,29 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => onOpenGame(currentPuzzle.gameId)}
-                  className="ml-auto text-xs font-semibold text-stone-500 hover:text-stone-900 hover:underline"
-                >
-                  Open full game →
-                </button>
+                <div className="ml-auto flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPlayFromPosition(
+                        activeFen,
+                        currentPuzzle.userColor,
+                        `Puzzle vs ${currentPuzzle.opponent}`
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    Play vs Bot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenGame(currentPuzzle.gameId)}
+                    className="text-xs font-semibold text-stone-500 hover:text-stone-900 hover:underline"
+                  >
+                    Open full game →
+                  </button>
+                </div>
               </div>
             </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Bot,
   Crown,
   Dumbbell,
   Gamepad2,
@@ -8,6 +9,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { Color } from 'chess.js';
 import { analyzeGame, buildCrossGameInsights } from './analysis/gameRunner';
 import { getSharedEngine } from './engine/stockfishEngine';
 import { fetchPlayerGames } from './services/gameFetcher';
@@ -38,8 +40,9 @@ import { GamesSection } from './components/GamesSection';
 import { GameReviewView } from './components/GameReviewView';
 import { InsightsView } from './components/InsightsView';
 import { PuzzleTrainerView } from './components/PuzzleTrainerView';
+import { PlayBotView, type BotStartPosition } from './components/PlayBotView';
 
-type TabId = 'games' | 'review' | 'insights' | 'practice';
+type TabId = 'games' | 'review' | 'insights' | 'practice' | 'bot';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('games');
@@ -79,6 +82,8 @@ export function App() {
   const [solvedIds, setSolvedIds] = useState<Set<string>>(() => loadSolvedPuzzleIds());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
+  const [botStartPos, setBotStartPos] = useState<BotStartPosition | null>(null);
+  const botLaunchSeqRef = useRef(0);
 
   // Browsers only allow audio after the user interacts, so load sounds on the first tap/click.
   useEffect(() => {
@@ -243,6 +248,27 @@ export function App() {
     });
   };
 
+  const handlePlayFromPosition = (fen: string, userColor: Color, label: string) => {
+    botLaunchSeqRef.current += 1;
+    setBotStartPos({
+      id: botLaunchSeqRef.current,
+      fen,
+      userColor,
+      label,
+    });
+    setActiveTab('bot');
+  };
+
+  const handleReviewBotGame = (botGame: GameRecord) => {
+    setGames((prev) => {
+      const next = [botGame, ...prev];
+      saveGames(next);
+      return next;
+    });
+    setSelectedGameId(botGame.id);
+    setActiveTab('review');
+  };
+
   const selectedGame =
     games.find((g) => g.id === selectedGameId) ?? games[0] ?? null;
 
@@ -274,6 +300,11 @@ export function App() {
       label: 'Practice Mistakes',
       icon: <Dumbbell className="h-4 w-4" />,
       badge: insights.puzzles.length > 0 ? insights.puzzles.length : undefined,
+    },
+    {
+      id: 'bot',
+      label: 'Play Bot',
+      icon: <Bot className="h-4 w-4" />,
     },
   ];
 
@@ -389,6 +420,7 @@ export function App() {
               setPracticePuzzleId(puzzleId);
               setActiveTab('practice');
             }}
+            onPlayFromPosition={handlePlayFromPosition}
             onBackToGames={() => setActiveTab('games')}
           />
         )}
@@ -424,7 +456,19 @@ export function App() {
               setSelectedGameId(id);
               setActiveTab('review');
             }}
+            onPlayFromPosition={handlePlayFromPosition}
             totalGamesFetched={games.length}
+          />
+        )}
+
+        {activeTab === 'bot' && (
+          <PlayBotView
+            key={botStartPos?.id ?? 'default'}
+            initialPosition={botStartPos}
+            boardTheme={boardTheme}
+            onChangeBoardTheme={handleChangeBoardTheme}
+            isAnalyzingBatch={isAnalyzing}
+            onReviewBotGame={handleReviewBotGame}
           />
         )}
       </main>
@@ -449,7 +493,7 @@ export function App() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="walnut-bar fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t-2 border-[#b0852f] pb-[env(safe-area-inset-bottom)] sm:hidden"
+        className="walnut-bar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t-2 border-[#b0852f] pb-[env(safe-area-inset-bottom)] sm:hidden"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -463,7 +507,9 @@ export function App() {
               }`}
             >
               {item.icon}
-              <span className="truncate px-1">{item.label.split(' ')[0]}</span>
+              <span className="truncate px-0.5">
+                {item.id === 'bot' ? 'Bot' : item.label.split(' ')[0]}
+              </span>
               {item.badge !== undefined && (
                 <span className="absolute top-1 right-3 rounded-full bg-[#b0852f] px-1 text-[9px] font-bold text-[#24180f]">
                   {item.badge}

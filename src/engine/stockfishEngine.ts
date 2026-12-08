@@ -4,6 +4,7 @@ import type { EngineEval, EngineSearchResult } from '../types/chess';
 interface QueuedSearch {
   fen: string;
   depth: number;
+  skillLevel: number;
   resolve: (res: EngineSearchResult) => void;
   reject: (err: Error) => void;
 }
@@ -23,6 +24,7 @@ export class StockfishEngine {
     pvUci: string[];
   } = { depth: 0, cp: 0, mate: null, pvUci: [] };
   private disposed = false;
+  private currentSkillLevel = 20;
 
   private ensureWorker(): Promise<void> {
     if (this.disposed) {
@@ -59,6 +61,7 @@ export class StockfishEngine {
         worker.postMessage('uci');
       } catch (err) {
         this.readyPromise = null;
+    this.currentSkillLevel = 20;
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
@@ -175,6 +178,10 @@ export class StockfishEngine {
 
     this.activeJob = next;
     this.latestInfo = { depth: 0, cp: 0, mate: null, pvUci: [] };
+    if (next.skillLevel !== this.currentSkillLevel) {
+      this.currentSkillLevel = next.skillLevel;
+      this.worker.postMessage(`setoption name Skill Level value ${next.skillLevel}`);
+    }
     this.worker.postMessage(`position fen ${next.fen}`);
     this.worker.postMessage(`go depth ${next.depth}`);
   }
@@ -186,10 +193,15 @@ export class StockfishEngine {
     }
   }
 
-  async evaluate(fen: string, depth = 11): Promise<EngineSearchResult> {
+  async evaluate(
+    fen: string,
+    depth = 11,
+    options?: { skillLevel?: number }
+  ): Promise<EngineSearchResult> {
     await this.ensureWorker();
+    const skillLevel = Math.max(0, Math.min(20, options?.skillLevel ?? 20));
     return new Promise<EngineSearchResult>((resolve, reject) => {
-      this.queue.push({ fen, depth, resolve, reject });
+      this.queue.push({ fen, depth, skillLevel, resolve, reject });
       this.pumpQueue();
     });
   }
@@ -215,6 +227,7 @@ export class StockfishEngine {
       this.worker = null;
     }
     this.readyPromise = null;
+    this.currentSkillLevel = 20;
   }
 
   dispose() {
