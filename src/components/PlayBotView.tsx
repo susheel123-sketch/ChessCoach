@@ -670,7 +670,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
             {showEval && !isEditingBoard && (
               <EvalBar evalData={currentEval} orientation={orientation} />
             )}
-            <div className="mx-auto w-full max-w-[500px] flex-1">
+            <div className="mx-auto w-full max-w-[420px] flex-1">
               <ChessBoard
                 fen={currentFen}
                 orientation={orientation}
