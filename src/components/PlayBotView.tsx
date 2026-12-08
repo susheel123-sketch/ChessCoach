@@ -3,6 +3,7 @@ import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
   Bot,
   Check,
+  Clock,
   Eraser,
   Eye,
   EyeOff,
@@ -61,6 +62,37 @@ interface PlayBotViewProps {
   onReviewBotGame: (game: GameRecord) => void;
 }
 
+const CLOCK_OPTIONS = [
+  { id: 'none', label: 'No clock', baseMs: 0, incMs: 0 },
+  { id: '1+0', label: '1+0', baseMs: 60_000, incMs: 0 },
+  { id: '3+2', label: '3+2', baseMs: 180_000, incMs: 2_000 },
+  { id: '5+0', label: '5+0', baseMs: 300_000, incMs: 0 },
+  { id: '10+0', label: '10+0', baseMs: 600_000, incMs: 0 },
+] as const;
+
+type ClockOptionId = (typeof CLOCK_OPTIONS)[number]['id'];
+
+interface ClockState {
+  remaining: Record<Color, number>;
+  runningFor: Color | null;
+  runningSince: number;
+}
+
+const freshClock = (baseMs: number): ClockState => ({
+  remaining: { w: baseMs, b: baseMs },
+  runningFor: null,
+  runningSince: 0,
+});
+
+function formatClock(ms: number): string {
+  if (ms < 10_000) {
+    return `0:${(ms / 1000).toFixed(1).padStart(4, '0')}`;
+  }
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.floor((ms % 60_000) / 1000);
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 const PALETTE_PIECES: EditorPiece[] = [
   { color: 'w', type: 'k' },
   { color: 'w', type: 'q' },
@@ -95,6 +127,11 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const [flipped, setFlipped] = useState<boolean>(false);
   const [difficultyId, setDifficultyId] = useState<BotDifficultyId>('club');
   const [resignedWinner, setResignedWinner] = useState<Color | null>(null);
+  const [clockOptionId, setClockOptionId] = useState<ClockOptionId>('none');
+  const [clock, setClock] = useState<ClockState>(() => freshClock(0));
+  const [clockNow, setClockNow] = useState<number>(() => Date.now());
+  const [timedOutWinner, setTimedOutWinner] = useState<Color | null>(null);
+  const lastMoveCountRef = useRef<number>(0);
 
   const [showEval, setShowEval] = useState<boolean>(true);
   const [currentEval, setCurrentEval] = useState<EngineEval | null>({ cp: 20, mate: null });
@@ -143,6 +180,13 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const currentTurn = currentChess.turn();
 
   const gameResult = useMemo(() => {
+    if (timedOutWinner) {
+      return {
+        status: 'resigned' as const,
+        winner: timedOutWinner,
+        reason: `${timedOutWinner === 'w' ? 'White' : 'Black'} wins on time`,
+      };
+    }
     if (resignedWinner) {
       return {
         status: 'resigned' as const,
@@ -151,10 +195,91 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
       };
     }
     return evaluateTerminalStatus(currentChess);
-  }, [currentChess, resignedWinner]);
+  }, [currentChess, resignedWinner, timedOutWinner]);
 
   const lastEntry = moves.length > 0 ? moves[moves.length - 1] : null;
   const orientation: Color = flipped ? (userColor === 'w' ? 'b' : 'w') : userColor;
+
+  // ---- Clock ----
+  const clockOption = CLOCK_OPTIONS.find((o) => o.id === clockOptionId) ?? CLOCK_OPTIONS[0];
+  const clockEnabled = clockOption.baseMs > 0;
+  const clockLocked = moves.length > 0 && gameResult.status === 'playing';
+
+  // Keeps the clock in step with the game: charges elapsed time to the side
+  // that was running, adds increment after each move, and switches sides.
+  useEffect(() => {
+    if (!clockEnabled) return;
+    const now = Date.now();
+    const playing = gameResult.status === 'playing';
+    const moveDelta = moves.length - lastMoveCountRef.current;
+    lastMoveCountRef.current = moves.length;
+
+    setClock((prev) => {
+      const remaining = { ...prev.remaining };
+      if (prev.runningFor) {
+        remaining[prev.runningFor] = Math.max(
+          0,
+          remaining[prev.runningFor] - Math.max(0, now - prev.runningSince)
+        );
+      }
+      if (moveDelta === 1) {
+        const mover: Color = currentTurn === 'w' ? 'b' : 'w';
+        remaining[mover] += clockOption.incMs;
+      }
+      return {
+        remaining,
+        runningFor: playing ? currentTurn : null,
+        runningSince: now,
+      };
+    });
+    setClockNow(now);
+  }, [moves.length, currentTurn, clockEnabled, clockOption.incMs, gameResult.status]);
+
+  // Ticks the display and ends the game when the running side hits zero.
+  useEffect(() => {
+    if (!clockEnabled || clock.runningFor === null) return;
+    const side = clock.runningFor;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setClockNow(now);
+      const left = clock.remaining[side] - Math.max(0, now - clock.runningSince);
+      if (left <= 0) {
+        setTimedOutWinner(side === 'w' ? 'b' : 'w');
+        setClock((prev) => ({
+          ...prev,
+          remaining: { ...prev.remaining, [side]: 0 },
+          runningFor: null,
+        }));
+      }
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [clockEnabled, clock.runningFor, clock.runningSince, clock.remaining]);
+
+  const timeLeft = (side: Color): number => {
+    const base = clock.remaining[side];
+    if (clock.runningFor !== side) return base;
+    return Math.max(0, base - Math.max(0, clockNow - clock.runningSince));
+  };
+
+  const renderClockChip = (side: Color) => {
+    const ms = timeLeft(side);
+    const active = clock.runningFor === side;
+    const low = active && ms < 10_000;
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs tabular-nums ${
+          low
+            ? 'bg-rose-600 text-white'
+            : active
+            ? 'bg-emerald-700 text-white'
+            : 'bg-stone-200 text-stone-700'
+        }`}
+      >
+        <Clock className="h-3 w-3" />
+        {formatClock(ms)}
+      </span>
+    );
+  };
 
   // Trigger Stockfish bot move automatically whenever it's the bot's turn
   useEffect(() => {
@@ -259,8 +384,20 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     setUserColor(nextUserColor);
     setFlipped(false);
     setResignedWinner(null);
+    setTimedOutWinner(null);
+    setClock(freshClock(clockOption.baseMs));
+    lastMoveCountRef.current = 0;
     setIsEditingBoard(false);
     setCurrentEval(null);
+  };
+
+  const handleClockChange = (id: ClockOptionId) => {
+    if (clockLocked) return;
+    const opt = CLOCK_OPTIONS.find((o) => o.id === id) ?? CLOCK_OPTIONS[0];
+    setClockOptionId(id);
+    setTimedOutWinner(null);
+    setClock(freshClock(opt.baseMs));
+    lastMoveCountRef.current = moves.length;
   };
 
   const handleLoadFen = (e?: React.FormEvent) => {
@@ -297,6 +434,10 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     const nextMoves = undoToUserTurn(moves, userColor);
     setMoves(nextMoves);
     setResignedWinner(null);
+    setTimedOutWinner(null);
+    // Takeback resets both clocks to full time, so undo can't be used to dodge the clock.
+    setClock(freshClock(clockOption.baseMs));
+    lastMoveCountRef.current = nextMoves.length;
     setCurrentEval(null);
     playChessSound('move');
   };
@@ -521,6 +662,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                 </span>
               )}
             </div>
+            {clockEnabled && !isEditingBoard && renderClockChip(userColor === 'w' ? 'b' : 'w')}
             <span className="truncate text-stone-400">{positionLabel}</span>
           </div>
 
@@ -557,7 +699,9 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
               />
               <span>You ({userColor === 'w' ? 'White' : 'Black'})</span>
             </div>
-            <span className="text-stone-500">
+            <div className="flex items-center gap-2">
+              {clockEnabled && !isEditingBoard && renderClockChip(userColor)}
+              <span className="text-stone-500">
               {isEditingBoard
                 ? 'Tap squares to place/remove pieces'
                 : gameResult.status !== 'playing'
@@ -565,7 +709,8 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                 : currentTurn === userColor
                 ? 'Your turn'
                 : "Bot's turn"}
-            </span>
+              </span>
+            </div>
           </div>
 
           {/* Board Controls */}
@@ -824,6 +969,33 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-xs text-stone-500">
+                    <Clock className="h-3 w-3" /> Clock:
+                  </span>
+                  {CLOCK_OPTIONS.map((opt) => {
+                    const active = clockOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={clockLocked}
+                        onClick={() => handleClockChange(opt.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          active
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                            : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                  {clockLocked && (
+                    <span className="text-[11px] text-stone-400">Locked during a game</span>
+                  )}
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
