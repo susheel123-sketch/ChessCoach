@@ -128,6 +128,8 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const [difficultyId, setDifficultyId] = useState<BotDifficultyId>('club');
   const [resignedWinner, setResignedWinner] = useState<Color | null>(null);
   const [clockOptionId, setClockOptionId] = useState<ClockOptionId>('none');
+  // The clock stays paused until the player presses "Start clock".
+  const [clockStarted, setClockStarted] = useState<boolean>(false);
   const [clock, setClock] = useState<ClockState>(() => freshClock(0));
   const [clockNow, setClockNow] = useState<number>(() => Date.now());
   const [timedOutWinner, setTimedOutWinner] = useState<Color | null>(null);
@@ -204,6 +206,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
   const clockOption = CLOCK_OPTIONS.find((o) => o.id === clockOptionId) ?? CLOCK_OPTIONS[0];
   const clockEnabled = clockOption.baseMs > 0;
   const clockLocked = moves.length > 0 && gameResult.status === 'playing';
+  const clockWaiting = clockEnabled && !clockStarted && gameResult.status === 'playing';
 
   // Keeps the clock in step with the game: charges elapsed time to the side
   // that was running, adds increment after each move, and switches sides.
@@ -228,12 +231,12 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
       }
       return {
         remaining,
-        runningFor: playing ? currentTurn : null,
+        runningFor: playing && clockStarted ? currentTurn : null,
         runningSince: now,
       };
     });
     setClockNow(now);
-  }, [moves.length, currentTurn, clockEnabled, clockOption.incMs, gameResult.status]);
+  }, [moves.length, currentTurn, clockEnabled, clockOption.incMs, gameResult.status, clockStarted]);
 
   // Ticks the display and ends the game when the running side hits zero.
   useEffect(() => {
@@ -267,7 +270,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     const low = active && ms < 10_000;
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs tabular-nums ${
+        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-xs tabular-nums ${
           low
             ? 'bg-rose-600 text-white'
             : active
@@ -286,6 +289,8 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     if (isEditingBoard || isAnalyzingBatch) return;
     if (gameResult.status !== 'playing') return;
     if (currentTurn === userColor) return;
+    // Don't let the bot move until the player has agreed to start the clock.
+    if (clockEnabled && !clockStarted) return;
 
     let cancelled = false;
     const mySession = sessionRef.current;
@@ -340,6 +345,8 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     profile.depth,
     profile.skillLevel,
     startFen,
+    clockEnabled,
+    clockStarted,
   ]);
 
   // Also refresh eval bar when it's user's turn (if showEval is enabled and eval is missing)
@@ -386,6 +393,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     setResignedWinner(null);
     setTimedOutWinner(null);
     setClock(freshClock(clockOption.baseMs));
+    setClockStarted(false);
     lastMoveCountRef.current = 0;
     setIsEditingBoard(false);
     setCurrentEval(null);
@@ -397,6 +405,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     setClockOptionId(id);
     setTimedOutWinner(null);
     setClock(freshClock(opt.baseMs));
+    setClockStarted(false);
     lastMoveCountRef.current = moves.length;
   };
 
@@ -437,6 +446,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
     setTimedOutWinner(null);
     // Takeback resets both clocks to full time, so undo can't be used to dodge the clock.
     setClock(freshClock(clockOption.baseMs));
+    setClockStarted(false);
     lastMoveCountRef.current = nextMoves.length;
     setCurrentEval(null);
     playChessSound('move');
@@ -656,7 +666,7 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
                   : `Stockfish Bot · ${profile.label} (${profile.eloHint})`}
               </span>
               {botThinking && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Thinking...
                 </span>
@@ -699,17 +709,28 @@ export const PlayBotView: React.FC<PlayBotViewProps> = ({
               />
               <span>You ({userColor === 'w' ? 'White' : 'Black'})</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {clockEnabled && !isEditingBoard && renderClockChip(userColor)}
-              <span className="text-stone-500">
-              {isEditingBoard
-                ? 'Tap squares to place/remove pieces'
-                : gameResult.status !== 'playing'
-                ? gameResult.reason
-                : currentTurn === userColor
-                ? 'Your turn'
-                : "Bot's turn"}
-              </span>
+              {clockWaiting && !isEditingBoard ? (
+                <button
+                  type="button"
+                  onClick={() => setClockStarted(true)}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  Start clock
+                </button>
+              ) : (
+                <span className="whitespace-nowrap text-stone-500">
+                  {isEditingBoard
+                    ? 'Tap squares to place/remove pieces'
+                    : gameResult.status !== 'playing'
+                    ? gameResult.reason
+                    : currentTurn === userColor
+                    ? 'Your turn'
+                    : "Bot's turn"}
+                </span>
+              )}
             </div>
           </div>
 
