@@ -494,7 +494,7 @@ export function App() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="walnut-bar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t-2 border-[#b0852f] pb-[env(safe-area-inset-bottom)] sm:hidden"
+        className="walnut-bar fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t-2 border-[#b0852f] pb-[env(safe-area-inset-bottom)] sm:hidden"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
