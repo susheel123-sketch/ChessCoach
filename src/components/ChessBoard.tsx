@@ -336,7 +336,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               const sq = `${file}${rank}` as Square;
               const fileNum = FILES.indexOf(file);
               const rankNum = Number(rank);
-              const isLight = (fileNum + rankNum) % 2 === 1;
+              // a1 is a dark square (file 0 + rank 1 = odd), so even sums are light.
+              const isLight = (fileNum + rankNum) % 2 === 0;
               const piece = editorGrid ? editorGrid[sq] : chess.get(sq);
 
               const isSelected = selectedSquare === sq;
