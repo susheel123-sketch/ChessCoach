@@ -488,6 +488,7 @@ export function App() {
           Stockfish
         </a>{' '}
         (GPL-3.0)
+        <p className="mt-1">Your games and analysis stay in your browser. Nothing is sent to our servers.</p>
       </footer>
 
       {/* Mobile Bottom Navigation */}
