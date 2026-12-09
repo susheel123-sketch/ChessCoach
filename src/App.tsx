@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Color } from 'chess.js';
 import { analyzeGame, buildCrossGameInsights } from './analysis/gameRunner';
+import { buildBeatMeReport, buildExplorerStats } from './analysis/openingExplorer';
 import { getSharedEngine } from './engine/stockfishEngine';
 import { fetchPlayerGames } from './services/gameFetcher';
 import { SAMPLE_GAMES, SAMPLE_USERNAME } from './data/sampleGames';
@@ -116,6 +117,11 @@ export function App() {
 
   const insights = useMemo(
     () => buildCrossGameInsights(games, analyzedMap),
+    [games, analyzedMap]
+  );
+  const explorerStats = useMemo(() => buildExplorerStats(games), [games]);
+  const beatMeItems = useMemo(
+    () => buildBeatMeReport(games, analyzedMap),
     [games, analyzedMap]
   );
 
@@ -439,6 +445,9 @@ export function App() {
               setPracticePuzzleId(null);
               setActiveTab('practice');
             }}
+            explorer={explorerStats}
+            beatMeItems={beatMeItems}
+            analyzedCount={Object.keys(analyzedMap).length}
           />
         )}
 

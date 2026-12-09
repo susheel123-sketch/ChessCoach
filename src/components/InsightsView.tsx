@@ -1,6 +1,9 @@
 import React from 'react';
 import { BookOpen, Cpu, Layers, Target, TrendingDown } from 'lucide-react';
 import type { CrossGameInsights } from '../analysis/gameRunner';
+import type { BeatMeItem, ExplorerStats } from '../analysis/openingExplorer';
+import { OpeningExplorer } from './OpeningExplorer';
+import { BeatMeReport } from './BeatMeReport';
 
 interface InsightsViewProps {
   insights: CrossGameInsights;
@@ -9,6 +12,9 @@ interface InsightsViewProps {
   onAnalyzeAll: () => void;
   onOpenGame: (gameId: string) => void;
   onStartPractice: () => void;
+  explorer: ExplorerStats;
+  beatMeItems: BeatMeItem[];
+  analyzedCount: number;
 }
 
 export const InsightsView: React.FC<InsightsViewProps> = ({
@@ -18,6 +24,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onAnalyzeAll,
   onOpenGame,
   onStartPractice,
+  explorer,
+  beatMeItems,
+  analyzedCount,
 }) => {
   if (totalGamesFetched === 0) {
     return (
@@ -358,6 +367,28 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+        <h3 className="mb-1 flex items-center gap-2 text-base font-bold text-stone-900">
+          <Target className="h-4 w-4 text-rose-700" />
+          Moves that beat you
+        </h3>
+        <p className="mb-4 text-xs text-stone-500">
+          Strong moves your opponents played right before you went wrong, grouped by position.
+        </p>
+        <BeatMeReport items={beatMeItems} totalAnalyzed={analyzedCount} onOpenGame={onOpenGame} />
+      </section>
+
+      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+        <h3 className="mb-1 flex items-center gap-2 text-base font-bold text-stone-900">
+          <BookOpen className="h-4 w-4 text-amber-800" />
+          Opening Explorer
+        </h3>
+        <p className="mb-4 text-xs text-stone-500">
+          Every named opening from the Lichess opening list (CC0). Openings you've played are marked.
+        </p>
+        <OpeningExplorer stats={explorer} />
       </section>
     </div>
   );

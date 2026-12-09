@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import {
+  OPENING_LIBRARY,
+  buildBeatMeReport,
+  buildExplorerStats,
+  openingsOnPath,
+  sanMovesFromPgn,
+  searchLibrary,
+} from '../openingExplorer';
+import type { AnalyzedGame, AnalyzedMove, GameRecord } from '../../types/chess';
+
+const SICILIAN_PGN = '[Event "t"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *';
+
+function game(id: string, result: GameRecord['result'], pgn = SICILIAN_PGN): GameRecord {
+  return {
+    id,
+    platform: 'lichess',
+    url: '',
+    endTime: 0,
+    dateISO: '2026-12-01',
+    timeControl: 'rapid',
+    timeControlRaw: '600',
+    userColor: 'b',
+    white: { username: 'them' },
+    black: { username: 'me' },
+    result,
+    resultReason: '',
+    openingName: 'Sicilian Defense',
+    eco: 'B20',
+    pgn,
+    moveCount: 5,
+  };
+}
+
+describe('opening library', () => {
+  it('loads the Lichess list with names, ECO codes and move lists', () => {
+    expect(OPENING_LIBRARY.length).toBeGreaterThan(3000);
+    const sicilian = OPENING_LIBRARY.find((o) => o.moves.join(' ') === 'e4 c5');
+    expect(sicilian?.name).toBe('Sicilian Defense');
+    expect(sicilian?.eco).toBe('B20');
+  });
+
+  it('finds every library opening a game passes through, shallow to deep', () => {
+    const hits = openingsOnPath(sanMovesFromPgn(SICILIAN_PGN));
+    expect(hits.length).toBeGreaterThan(1);
+    expect(hits[0].moves.join(' ')).toBe('e4');
+    expect(hits[hits.length - 1].name.toLowerCase()).toContain('sicilian');
+  });
+
+  it('searches by name, ECO code and moves', () => {
+    expect(searchLibrary('sicilian').length).toBeGreaterThan(10);
+    expect(searchLibrary('b20').every((o) => o.eco === 'B20')).toBe(true);
+    expect(searchLibrary('e4 c5').some((o) => o.moves.join(' ') === 'e4 c5')).toBe(true);
+    expect(searchLibrary('   ')).toBe(OPENING_LIBRARY);
+  });
+});
+
+describe('explorer stats', () => {
+  it('counts each game against every opening line it went through', () => {
+    const games = [game('g1', 'win'), game('g2', 'loss')];
+    const { played, deepestByGame } = buildExplorerStats(games);
+    const e4 = played.get('e4');
+    expect(e4?.games).toBe(2);
+    expect(e4?.wins).toBe(1);
+    expect(e4?.losses).toBe(1);
+    expect(deepestByGame.get('g1')).toBeDefined();
+  });
+});
+
+function move(partial: Partial<AnalyzedMove>): AnalyzedMove {
+  return {
+    ply: 1,
+    moveNumber: 1,
+    color: 'w',
+    isUserMove: false,
+    san: 'e4',
+    uci: 'e2e4',
+    from: 'e2',
+    to: 'e4',
+    fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    fenAfter: '',
+    evalBefore: { cp: 0, mate: null },
+    evalAfter: { cp: 0, mate: null },
+    bestMoveUci: 'e2e4',
+    bestMoveSan: 'e4',
+    bestPvUci: [],
+    opponentReplyUci: null,
+    opponentPvUci: [],
+    cpLoss: 0,
+    winLoss: 0,
+    severity: null,
+    phase: 'opening',
+    category: null,
+    reason: null,
+    ...partial,
+  } as AnalyzedMove;
+}
+
+describe('moves that beat you', () => {
+  it('pairs an opponent best move with your next mistake', () => {
+    const analysis: AnalyzedGame = {
+      gameId: 'g1',
+      analyzedAt: 0,
+      depth: 11,
+      accuracy: 80,
+      counts: { inaccuracy: 0, mistake: 1, blunder: 0 },
+      moves: [
+        move({ ply: 1, san: 'e4', isUserMove: false, quality: 'best' }),
+        move({ ply: 2, san: 'Nh6', isUserMove: true, severity: 'mistake', bestMoveSan: 'e5', quality: 'mistake' }),
+      ],
+    };
+    const report = buildBeatMeReport([game('g1', 'loss')], { g1: analysis });
+    expect(report).toHaveLength(1);
+    expect(report[0].opponentSan).toBe('e4');
+    expect(report[0].yourSan).toBe('Nh6');
+    expect(report[0].bestSan).toBe('e5');
+    expect(report[0].count).toBe(1);
+  });
+
+  it('ignores opponent moves that were not best or brilliant, and your moves that were fine', () => {
+    const analysis: AnalyzedGame = {
+      gameId: 'g2',
+      analyzedAt: 0,
+      depth: 11,
+      accuracy: 90,
+      counts: { inaccuracy: 0, mistake: 0, blunder: 0 },
+      moves: [
+        move({ ply: 1, san: 'e4', isUserMove: false, quality: 'good' }),
+        move({ ply: 2, san: 'e5', isUserMove: true, severity: 'mistake' }),
+        move({ ply: 3, san: 'Nf3', isUserMove: false, quality: 'best' }),
+        move({ ply: 4, san: 'Nc6', isUserMove: true, severity: null }),
+      ],
+    };
+    expect(buildBeatMeReport([game('g2', 'loss')], { g2: analysis })).toHaveLength(0);
+  });
+
+  it('groups repeats of the same position and move, and sorts by count', () => {
+    const mk = (id: string): [string, AnalyzedGame] => [
+      id,
+      {
+        gameId: id,
+        analyzedAt: 0,
+        depth: 11,
+        accuracy: 80,
+        counts: { inaccuracy: 0, mistake: 0, blunder: 0 },
+        moves: [
+          move({ ply: 1, san: 'e4', isUserMove: false, quality: 'best' }),
+          move({ ply: 2, san: 'Nh6', isUserMove: true, severity: 'blunder', bestMoveSan: 'e5' }),
+        ],
+      },
+    ];
+    const analyzed = Object.fromEntries([mk('a'), mk('b')]);
+    const report = buildBeatMeReport([game('a', 'loss'), game('b', 'loss')], analyzed);
+    expect(report).toHaveLength(1);
+    expect(report[0].count).toBe(2);
+    expect(report[0].gameIds).toEqual(['a', 'b']);
+  });
+});
