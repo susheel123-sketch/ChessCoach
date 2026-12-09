@@ -1,16 +1,34 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, RotateCcw, Search } from 'lucide-react';
 import { Chess } from 'chess.js';
-import type { ExplorerStats, LibraryOpening } from '../analysis/openingExplorer';
-import { searchLibrary } from '../analysis/openingExplorer';
+import {
+  OPENING_LIBRARY,
+  OPENING_TREE,
+  findTreeNode,
+  searchLibrary,
+  type ExplorerStats,
+  type LibraryOpening,
+  type TreeNode,
+} from '../analysis/openingExplorer';
 import { ChessBoard } from './ChessBoard';
 
-const PAGE_SIZE = 60;
+const SEARCH_LIMIT = 40;
 
-function fenAfter(moves: string[], count: number): string {
+/** Board position after a list of SAN moves. */
+function fenAfter(moves: string[]): string {
   const chess = new Chess();
-  for (const san of moves.slice(0, count)) chess.move(san);
+  for (const san of moves) chess.move(san);
   return chess.fen();
+}
+
+/** "1. e4" for white's move, "1... e5" for black's, given how many plies came before. */
+function moveLabel(plyIndex: number, san: string): string {
+  const moveNo = Math.floor(plyIndex / 2) + 1;
+  return plyIndex % 2 === 0 ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
+}
+
+function recordText(p: { wins: number; draws: number; losses: number }): string {
+  return `${p.wins}W ${p.draws}D ${p.losses}L`;
 }
 
 interface OpeningExplorerProps {
@@ -18,158 +36,196 @@ interface OpeningExplorerProps {
 }
 
 export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
+  const [path, setPath] = useState<string[]>([]);
   const [query, setQuery] = useState('');
-  const [playedOnly, setPlayedOnly] = useState(false);
-  const [shown, setShown] = useState(PAGE_SIZE);
-  const [selected, setSelected] = useState<LibraryOpening | null>(null);
-  const [step, setStep] = useState(0);
 
-  const results = useMemo(() => {
-    let list = searchLibrary(query);
-    if (playedOnly) list = list.filter((o) => stats.played.has(o.moves.join(' ')));
-    return list;
-  }, [query, playedOnly, stats]);
+  const node: TreeNode | null = useMemo(() => findTreeNode(path, OPENING_TREE), [path]);
+  const safeNode = node ?? OPENING_TREE;
+  const boardFen = useMemo(() => fenAfter(safeNode.path), [safeNode]);
 
-  const select = (opening: LibraryOpening) => {
-    setSelected(opening);
-    setStep(opening.moves.length);
+  const yours = stats.byPath.get(safeNode.key);
+  const nextMoves = useMemo(
+    () =>
+      [...safeNode.children.values()].sort((a, b) => {
+        const ga = stats.byPath.get(a.key)?.games ?? 0;
+        const gb = stats.byPath.get(b.key)?.games ?? 0;
+        if (gb !== ga) return gb - ga;
+        if (b.lineCount !== a.lineCount) return b.lineCount - a.lineCount;
+        return a.san.localeCompare(b.san);
+      }),
+    [safeNode, stats]
+  );
+
+  const searching = query.trim().length > 0;
+  const searchResults: LibraryOpening[] = useMemo(
+    () => (searching ? searchLibrary(query).slice(0, SEARCH_LIMIT) : []),
+    [query, searching]
+  );
+  const searchTotal = useMemo(() => (searching ? searchLibrary(query).length : 0), [query, searching]);
+
+  const jumpTo = (moves: string[]) => {
+    setQuery('');
+    setPath(moves);
   };
-
-  const boardFen = selected ? fenAfter(selected.moves, step) : null;
-  const lastSan = selected && step > 0 ? selected.moves[step - 1] : null;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
         <input
           type="search"
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setShown(PAGE_SIZE);
-          }}
-          placeholder="Search by name, ECO code (e.g. B20) or moves (e.g. e4 c5)"
-          className="w-full flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Find an opening by name, ECO code or moves (e.g. Queen's Gambit, B20)"
+          className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-9 pr-3 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
         />
-        <label className="inline-flex items-center gap-2 whitespace-nowrap text-sm text-stone-700">
-          <input
-            type="checkbox"
-            checked={playedOnly}
-            onChange={(e) => {
-              setPlayedOnly(e.target.checked);
-              setShown(PAGE_SIZE);
-            }}
-          />
-          Only openings I've played ({stats.played.size})
-        </label>
       </div>
 
-      {selected && boardFen && (
-        <div className="grid gap-4 rounded-xl border border-stone-200 bg-stone-50 p-4 sm:grid-cols-[minmax(0,260px)_1fr]">
-          <div className="mx-auto w-full max-w-[260px]">
-            <ChessBoard fen={boardFen} lastMove={null} interactive={false} />
-            <div className="mt-2 flex items-center justify-between">
+      {searching ? (
+        <div className="space-y-2">
+          <p className="text-xs text-stone-500">
+            {searchTotal} match{searchTotal === 1 ? '' : 'es'}
+            {searchTotal > SEARCH_LIMIT ? `, showing the first ${SEARCH_LIMIT}` : ''}. Click one to open it in the tree.
+          </p>
+          <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
+            {searchResults.map((o) => (
+              <li key={`${o.eco}-${o.name}-${o.moves.join(' ')}`}>
+                <button
+                  type="button"
+                  onClick={() => jumpTo(o.moves)}
+                  className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50"
+                >
+                  <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{o.eco}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-stone-900">{o.name}</span>
+                    <span className="block truncate text-xs text-stone-500">{o.moves.join(' ')}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-[minmax(0,280px)_1fr]">
+          <div>
+            <div className="mx-auto w-full max-w-[280px]">
+              <ChessBoard fen={boardFen} interactive={false} />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setStep((s) => Math.max(0, s - 1))}
-                disabled={step === 0}
+                onClick={() => setPath(path.slice(0, -1))}
+                disabled={path.length === 0}
                 className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40"
               >
                 <ChevronLeft className="h-3 w-3" /> Back
               </button>
-              <span className="text-xs text-stone-500">
-                Move {step} of {selected.moves.length}
-              </span>
               <button
                 type="button"
-                onClick={() => setStep((s) => Math.min(selected.moves.length, s + 1))}
-                disabled={step === selected.moves.length}
+                onClick={() => setPath([])}
+                disabled={path.length === 0}
                 className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40"
               >
-                Next <ChevronRight className="h-3 w-3" />
+                <RotateCcw className="h-3 w-3" /> Start
               </button>
             </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{selected.eco}</p>
-            <h4 className="text-lg font-bold text-stone-900">{selected.name}</h4>
-            <p className="mt-2 text-sm leading-relaxed text-stone-700">
-              {selected.moves.map((san, i) => (
-                <span
+
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setPath([])}
+                className="rounded-md bg-stone-100 px-2 py-1 font-semibold text-stone-700 hover:bg-stone-200"
+              >
+                Start
+              </button>
+              {path.map((san, i) => (
+                <button
                   key={i}
-                  className={`mr-1 whitespace-nowrap ${i + 1 === step ? 'font-bold text-amber-800' : ''}`}
+                  type="button"
+                  onClick={() => setPath(path.slice(0, i + 1))}
+                  className="rounded-md bg-stone-100 px-2 py-1 font-mono text-stone-700 hover:bg-stone-200"
                 >
-                  {i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ` : ''}
-                  {san}
-                </span>
+                  {moveLabel(i, san)}
+                </button>
               ))}
-            </p>
-            {lastSan && <p className="mt-2 text-xs text-stone-500">Last move: {lastSan}</p>}
-            <StatsLine stats={stats} opening={selected} />
-            <button
-              type="button"
-              onClick={() => setSelected(null)}
-              className="mt-3 text-xs font-semibold text-stone-600 underline"
-            >
-              Close
-            </button>
+            </div>
+
+            <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+              {safeNode.opening ? (
+                <>
+                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{safeNode.opening.eco}</p>
+                  <p className="text-base font-bold text-stone-900">{safeNode.opening.name}</p>
+                </>
+              ) : (
+                <p className="text-sm font-semibold text-stone-700">
+                  {path.length === 0 ? 'Choose a first move' : 'No named opening ends here. Continue to see one.'}
+                </p>
+              )}
+              <p className="mt-1 text-xs text-stone-500">
+                {safeNode.lineCount} named line{safeNode.lineCount === 1 ? '' : 's'} pass through this position
+              </p>
+              <p className="mt-2 text-sm text-stone-700">
+                {path.length === 0
+                  ? 'Your games: every game starts here.'
+                  : yours
+                  ? `You reached this position in ${yours.games} game${yours.games === 1 ? '' : 's'} (${recordText(yours)}).`
+                  : "You haven't reached this position in your fetched games."}
+              </p>
+            </div>
+
+            {nextMoves.length === 0 ? (
+              <p className="text-sm text-stone-600">No further lines in the library from here.</p>
+            ) : (
+              <div>
+                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-stone-500">
+                  Next moves ({nextMoves.length})
+                </p>
+                <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
+                  {nextMoves.map((child) => {
+                    const mine = stats.byPath.get(child.key);
+                    return (
+                      <li key={child.key}>
+                        <button
+                          type="button"
+                          onClick={() => setPath(child.path)}
+                          className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50"
+                        >
+                          <span className="w-16 shrink-0 font-mono text-sm font-bold text-stone-900">
+                            {moveLabel(safeNode.path.length, child.san)}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm text-stone-800">
+                              {child.opening ? child.opening.name : `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`}
+                            </span>
+                            {child.opening && child.lineCount > 1 && (
+                              <span className="block truncate text-xs text-stone-500">
+                                {child.lineCount} lines continue from here
+                              </span>
+                            )}
+                          </span>
+                          {mine ? (
+                            <span className="shrink-0 rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                              {mine.games} game{mine.games === 1 ? '' : 's'} · {recordText(mine)}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-xs text-stone-400">not in your games</span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      <p className="text-xs text-stone-500">
-        Showing {Math.min(shown, results.length)} of {results.length} openings
+      <p className="text-xs text-stone-400">
+        Source: Lichess chess-openings list ({OPENING_LIBRARY.length} named lines), public domain (CC0).
       </p>
-      <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
-        {results.slice(0, shown).map((opening) => {
-          const played = stats.played.get(opening.moves.join(' '));
-          return (
-            <li key={`${opening.eco}-${opening.name}-${opening.moves.join(' ')}`}>
-              <button
-                type="button"
-                onClick={() => select(opening)}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50"
-              >
-                <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{opening.eco}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-stone-900">{opening.name}</span>
-                  <span className="block truncate text-xs text-stone-500">{opening.moves.join(' ')}</span>
-                </span>
-                {played ? (
-                  <span className="shrink-0 rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                    {played.games} game{played.games === 1 ? '' : 's'}
-                  </span>
-                ) : (
-                  <BookOpen className="h-4 w-4 shrink-0 text-stone-300" />
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {results.length > shown && (
-        <button
-          type="button"
-          onClick={() => setShown((s) => s + PAGE_SIZE)}
-          className="w-full rounded-lg border border-stone-300 bg-white py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50"
-        >
-          Show more
-        </button>
-      )}
     </div>
-  );
-};
-
-const StatsLine: React.FC<{ stats: ExplorerStats; opening: LibraryOpening }> = ({ stats, opening }) => {
-  const played = stats.played.get(opening.moves.join(' '));
-  if (!played) {
-    return <p className="mt-3 text-sm text-stone-500">You haven't played this line in your fetched games.</p>;
-  }
-  return (
-    <p className="mt-3 text-sm text-stone-700">
-      You played this line in <strong>{played.games}</strong> game{played.games === 1 ? '' : 's'}:{' '}
-      {played.wins} win{played.wins === 1 ? '' : 's'}, {played.draws} draw{played.draws === 1 ? '' : 's'},{' '}
-      {played.losses} loss{played.losses === 1 ? '' : 'es'}.
-    </p>
   );
 };

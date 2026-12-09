@@ -55,19 +55,48 @@ export interface OpeningPlayStats {
   gameIds: string[];
 }
 
+export interface PathStats {
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+}
+
 export interface ExplorerStats {
   /** Keyed by the opening's move string. Counts every game that went through that line. */
   played: Map<string, OpeningPlayStats>;
+  /** Keyed by any position in the move tree (move string from the start). Counts your games through it. */
+  byPath: Map<string, PathStats>;
   /** Deepest library opening each game reached, keyed by game id. */
   deepestByGame: Map<string, LibraryOpening>;
 }
 
 export function buildExplorerStats(games: GameRecord[]): ExplorerStats {
   const played = new Map<string, OpeningPlayStats>();
+  const byPath = new Map<string, PathStats>();
   const deepestByGame = new Map<string, LibraryOpening>();
 
   for (const game of games) {
-    const hits = openingsOnPath(sanMovesFromPgn(game.pgn));
+    const sans = sanMovesFromPgn(game.pgn);
+    const limit = Math.min(sans.length, LONGEST_LINE);
+    const hits: LibraryOpening[] = [];
+
+    for (let k = 1; k <= limit; k++) {
+      const key = sans.slice(0, k).join(' ');
+      let path = byPath.get(key);
+      if (!path) {
+        path = { games: 0, wins: 0, draws: 0, losses: 0 };
+        byPath.set(key, path);
+      }
+      path.games += 1;
+      if (game.result === 'win') path.wins += 1;
+      else if (game.result === 'draw') path.draws += 1;
+      else path.losses += 1;
+
+      const opening = LIBRARY_BY_MOVES.get(key);
+      if (opening) hits.push(opening);
+    }
+
     if (hits.length === 0) continue;
     deepestByGame.set(game.id, hits[hits.length - 1]);
 
@@ -86,7 +115,60 @@ export function buildExplorerStats(games: GameRecord[]): ExplorerStats {
     }
   }
 
-  return { played, deepestByGame };
+  return { played, byPath, deepestByGame };
+}
+
+// ---- Opening tree (move by move) ----
+
+export interface TreeNode {
+  /** The move that led to this position ('' at the start). */
+  san: string;
+  /** All moves from the start to this position. */
+  path: string[];
+  /** path joined with spaces. Empty string at the start. */
+  key: string;
+  children: Map<string, TreeNode>;
+  /** Named library opening that ends exactly at this position, if any. */
+  opening: LibraryOpening | null;
+  /** How many library lines pass through this position. */
+  lineCount: number;
+}
+
+function makeNode(san: string, path: string[]): TreeNode {
+  return { san, path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0 };
+}
+
+export function buildOpeningTree(library: LibraryOpening[] = OPENING_LIBRARY): TreeNode {
+  const root = makeNode('', []);
+  root.lineCount = library.length;
+  for (const line of library) {
+    let node = root;
+    const path: string[] = [];
+    for (const san of line.moves) {
+      path.push(san);
+      let child = node.children.get(san);
+      if (!child) {
+        child = makeNode(san, [...path]);
+        node.children.set(san, child);
+      }
+      child.lineCount += 1;
+      node = child;
+    }
+    if (!node.opening) node.opening = line;
+  }
+  return root;
+}
+
+export const OPENING_TREE: TreeNode = buildOpeningTree();
+
+/** Finds the tree node for a list of moves, or null if no library line goes there. */
+export function findTreeNode(moves: string[], root: TreeNode = OPENING_TREE): TreeNode | null {
+  let node: TreeNode | undefined = root;
+  for (const san of moves) {
+    node = node.children.get(san);
+    if (!node) return null;
+  }
+  return node;
 }
 
 /** Case-insensitive search by name, ECO code, or a move sequence. */

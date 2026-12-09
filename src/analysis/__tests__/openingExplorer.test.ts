@@ -3,6 +3,9 @@ import {
   OPENING_LIBRARY,
   buildBeatMeReport,
   buildExplorerStats,
+  buildOpeningTree,
+  findTreeNode,
+  OPENING_TREE,
   openingsOnPath,
   sanMovesFromPgn,
   searchLibrary,
@@ -154,5 +157,45 @@ describe('moves that beat you', () => {
     expect(report).toHaveLength(1);
     expect(report[0].count).toBe(2);
     expect(report[0].gameIds).toEqual(['a', 'b']);
+  });
+});
+
+describe('opening tree', () => {
+  it('branches from the start into many first moves', () => {
+    expect(OPENING_TREE.children.has('e4')).toBe(true);
+    expect(OPENING_TREE.children.has('d4')).toBe(true);
+    expect(OPENING_TREE.lineCount).toBe(OPENING_LIBRARY.length);
+  });
+
+  it('shows the replies to 1.d4 and the Queen\'s Gambit variations after 1.d4 d5 2.c4', () => {
+    const afterD4 = findTreeNode(['d4']);
+    expect(afterD4?.children.size).toBeGreaterThan(10);
+    const queensGambit = findTreeNode(['d4', 'd5', 'c4']);
+    expect(queensGambit).not.toBeNull();
+    expect(queensGambit!.lineCount).toBeGreaterThan(20);
+    const replies = [...queensGambit!.children.keys()];
+    expect(replies.length).toBeGreaterThan(3);
+  });
+
+  it('returns null for a line that does not exist in the library', () => {
+    expect(findTreeNode(['h4', 'h5', 'h6', 'h7'])).toBeNull();
+  });
+
+  it('builds a tree from any list of lines', () => {
+    const tree = buildOpeningTree([
+      { eco: 'X', name: 'A', moves: ['e4', 'e5'] },
+      { eco: 'X', name: 'B', moves: ['e4', 'c5'] },
+    ]);
+    expect(tree.children.get('e4')?.lineCount).toBe(2);
+    expect(tree.children.get('e4')?.children.get('c5')?.opening?.name).toBe('B');
+  });
+});
+
+describe('per-position stats', () => {
+  it('counts your games at every move along the path', () => {
+    const { byPath } = buildExplorerStats([game('g1', 'win')]);
+    expect(byPath.get('e4')?.games).toBe(1);
+    expect(byPath.get('e4 c5')?.wins).toBe(1);
+    expect(byPath.get('e4 e5')).toBeUndefined();
   });
 });
