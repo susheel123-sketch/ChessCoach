@@ -60,7 +60,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     const found = findTreeNode(path, tree);
     if (found) return found;
     // A line you played on the board that isn't in the library or your saved lines yet.
-    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity, names: new Set<string>() };
+    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity, lines: new Map() };
   }, [path, tree]);
 
   const boardFen = useMemo(() => fenAfter(path), [path]);
@@ -262,9 +262,9 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
                   {nextMoves.map((child) => {
                     const mine = stats.byPath.get(child.key);
-                    const variations = [...child.names]
-                      .map((n) => shortVariationName(n, node.label))
-                      .sort((a, b) => a.localeCompare(b));
+                    const variations = [...child.lines.values()].sort((a, b) =>
+                      shortVariationName(a.name, node.label).localeCompare(shortVariationName(b.name, node.label))
+                    );
                     const expanded = openVariations === child.key;
                     return (
                       <li key={child.key}>
@@ -294,13 +294,32 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                               className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
                             >
                               <ChevronDown className={`h-3 w-3 transition ${expanded ? 'rotate-180' : ''}`} />
-                              {expanded ? 'Hide' : 'Show all'} {variations.length} variations
+                              {expanded ? 'Hide' : 'Show all'} {variations.length} lines
                             </button>
                             {expanded && (
-                              <ul className="mt-1 max-h-60 space-y-0.5 overflow-y-auto rounded-lg bg-stone-50 p-2 text-xs text-stone-700">
-                                {variations.map((name) => (
-                                  <li key={name}>{name}</li>
-                                ))}
+                              <ul className="mt-1 max-h-72 divide-y divide-stone-200 overflow-y-auto rounded-lg bg-stone-50 text-xs">
+                                {variations.map((line) => {
+                                  const continuation = line.moves
+                                    .slice(child.path.length)
+                                    .map((san, i) => moveLabel(child.path.length + i, san))
+                                    .join(' ');
+                                  return (
+                                    <li key={line.moves.join(' ')}>
+                                      <button
+                                        type="button"
+                                        onClick={() => setPath(line.moves)}
+                                        className="block w-full px-2 py-1.5 text-left hover:bg-amber-50"
+                                      >
+                                        <span className="block font-semibold text-stone-800">
+                                          {shortVariationName(line.name, node.label)}
+                                        </span>
+                                        <span className="block font-mono text-[11px] text-stone-600">
+                                          {continuation || 'ends here'}
+                                        </span>
+                                      </button>
+                                    </li>
+                                  );
+                                })}
                               </ul>
                             )}
                           </div>

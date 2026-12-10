@@ -140,8 +140,8 @@ export interface TreeNode {
   label: string | null;
   /** Length of the line that gave `label`. */
   labelDepth: number;
-  /** Every distinct library line name that passes through this position. */
-  names: Set<string>;
+  /** Every distinct library line that passes through this position, keyed by its move string. */
+  lines: Map<string, LibraryOpening>;
 }
 
 function makeNode(san: string, path: string[]): TreeNode {
@@ -156,7 +156,7 @@ function makeNode(san: string, path: string[]): TreeNode {
     savedName: null,
     label: null,
     labelDepth: Infinity,
-    names: new Set<string>(),
+    lines: new Map<string, LibraryOpening>(),
   };
 }
 
@@ -166,6 +166,7 @@ export function buildOpeningTree(library: LibraryOpening[] = OPENING_LIBRARY): T
   for (const line of library) {
     let node = root;
     const path: string[] = [];
+    const fullKey = line.moves.join(' ');
     for (const san of line.moves) {
       path.push(san);
       let child = node.children.get(san);
@@ -174,7 +175,7 @@ export function buildOpeningTree(library: LibraryOpening[] = OPENING_LIBRARY): T
         node.children.set(san, child);
       }
       child.lineCount += 1;
-      child.names.add(line.name);
+      child.lines.set(fullKey, line);
       if (line.moves.length < child.labelDepth) {
         child.label = line.name;
         child.labelDepth = line.moves.length;
