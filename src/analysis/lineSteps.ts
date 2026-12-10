@@ -39,3 +39,17 @@ export function buildLineSteps(startFen: string, uciMoves: string[]): LineSteps 
   }
   return steps;
 }
+
+/** Longest line you must find: 5 plies means three of your moves with two opponent replies between them. */
+export const MAX_PLAN_PLIES = 5;
+
+/**
+ * The moves you must find, in order, starting from the puzzle position (you are to move).
+ * Odd positions in the list are the opponent's replies, which are played for you.
+ */
+export function puzzlePlan(puzzle: { bestMoveUci: string; bestPvUci: string[] }): string[] {
+  const pv = puzzle.bestPvUci.length > 0 && puzzle.bestPvUci[0] === puzzle.bestMoveUci
+    ? puzzle.bestPvUci
+    : [puzzle.bestMoveUci];
+  return pv.slice(0, MAX_PLAN_PLIES);
+}

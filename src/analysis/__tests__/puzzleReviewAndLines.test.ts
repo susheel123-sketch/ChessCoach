@@ -55,3 +55,20 @@ describe('line playback', () => {
     expect(steps.sans).toEqual(['e4']);
   });
 });
+
+import { puzzlePlan } from '../lineSteps';
+
+describe('puzzle plan', () => {
+  it('uses the engine line, capped at five plies', () => {
+    const plan = puzzlePlan({
+      bestMoveUci: 'e2e4',
+      bestPvUci: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'c2c3'],
+    });
+    expect(plan).toHaveLength(5);
+    expect(plan[0]).toBe('e2e4');
+  });
+
+  it('falls back to the single best move when the line does not start with it', () => {
+    expect(puzzlePlan({ bestMoveUci: 'd2d4', bestPvUci: ['e2e4'] })).toEqual(['d2d4']);
+  });
+});

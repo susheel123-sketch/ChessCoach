@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
   Bot,
@@ -19,7 +19,7 @@ import type {
   PuzzleItem,
 } from '../types/chess';
 import { CATEGORY_LABELS } from '../analysis/gameRunner';
-import { buildLineSteps, applyUci, type LineSteps } from '../analysis/lineSteps';
+import { buildLineSteps, applyUci, puzzlePlan, type LineSteps } from '../analysis/lineSteps';
 import { isDue, isLearned, type ReviewMap } from '../storage/puzzleReview';
 import { uciToMoveObj } from '../analysis/chessHelpers';
 import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
@@ -68,6 +68,9 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [streak, setStreak] = useState(0);
   const [lineView, setLineView] = useState<'best' | 'punish' | null>(null);
   const [lineStep, setLineStep] = useState(0);
+  // How many plies of the engine line are on the board (even = your turn).
+  const [progress, setProgress] = useState(0);
+  const [missed, setMissed] = useState(false);
 
   // Sync if caller passes a new initialPuzzleId
   const [prevInitialId, setPrevInitialId] = useState<string | null>(initialPuzzleId);
@@ -113,7 +116,37 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     setDisplayFen(null);
     setLineView(null);
     setLineStep(0);
+    setProgress(0);
+    setMissed(false);
   };
+
+  // Plays the opponent's replies and completes the puzzle when the whole line is found.
+  useEffect(() => {
+    if (!currentPuzzle || status !== 'playing') return;
+    const planNow = puzzlePlan(currentPuzzle);
+    if (progress >= planNow.length) {
+      setStatus('solved');
+      setFeedback(
+        missed
+          ? 'Line complete. Open the line below to see why each move works.'
+          : 'Whole line found without a mistake. Good calculation.'
+      );
+      if (!missed) onAnswer(currentPuzzle.id, true);
+      setStreak((st) => st + 1);
+      return;
+    }
+    if (progress % 2 === 1) {
+      const timer = window.setTimeout(() => {
+        const line = buildLineSteps(currentPuzzle.fen, planNow.slice(0, progress + 1));
+        const reply = line.sans[progress];
+        if (reply) playChessSound(soundKindFromSan(reply));
+        setProgress((pr) => pr + 1);
+        setFeedback(reply ? `The opponent replies ${reply}. Your move.` : 'Your move.');
+      }, 700);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [progress, status, currentPuzzle?.id, missed]);
 
   if (puzzles.length === 0) {
     return (
@@ -139,10 +172,16 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     );
   }
 
-  const activeFen = displayFen ?? currentPuzzle?.fen ?? '';
+  const plan = currentPuzzle ? puzzlePlan(currentPuzzle) : [];
+  const planLine: LineSteps | null = currentPuzzle ? buildLineSteps(currentPuzzle.fen, plan) : null;
+  const planUserMoves = Math.ceil(plan.length / 2);
+  const userFound = Math.ceil(progress / 2);
+  const userTurnNow = progress % 2 === 0 && progress < plan.length;
+  const expectedUci: string | null = userTurnNow ? plan[progress] : null;
+  const activeFen = planLine ? planLine.fens[Math.min(progress, planLine.fens.length - 1)] : displayFen ?? '';
 
   // Line playback: the engine's best line, and what the opponent gets after your game move.
-  const bestLine: LineSteps | null = currentPuzzle ? buildLineSteps(currentPuzzle.fen, currentPuzzle.bestPvUci) : null;
+  const bestLine: LineSteps | null = planLine;
   const punishUci = currentPuzzle?.punishPvUci ?? [];
   const punishLine: LineSteps | null = (() => {
     if (!currentPuzzle || punishUci.length === 0) return null;
@@ -162,9 +201,10 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   };
 
   const handleUserMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
-    if (!currentPuzzle || status === 'solved' || status === 'revealed') return;
+    if (!currentPuzzle || expectedUci === null) return;
+    if (status === 'solved' || status === 'revealed') return;
 
-    const chess = new Chess(currentPuzzle.fen);
+    const chess = new Chess(activeFen);
     let move;
     try {
       move = chess.move(promotion ? { from, to, promotion } : { from, to });
@@ -173,30 +213,28 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     }
 
     const playedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
-    if (playedUci === currentPuzzle.bestMoveUci) {
-      playChessSound(soundKindFromSan(move.san));
-      window.setTimeout(() => playChessSound('success'), 95);
-      setDisplayFen(chess.fen());
-      setStatus('solved');
-      setFeedback(`Spot on! ${currentPuzzle.bestMoveSan} is Stockfish's top move.`);
-      onAnswer(currentPuzzle.id, true);
-      setStreak((s) => s + 1);
+    if (playedUci !== expectedUci) {
+      playChessSound('error');
+      setStreak(0);
+      setStatus('wrong');
+      if (!missed) {
+        setMissed(true);
+        onAnswer(currentPuzzle.id, false);
+      }
+      if (progress === 0 && playedUci === currentPuzzle.playedMoveUci) {
+        setFeedback(
+          `That was your game move (${currentPuzzle.playedMoveSan})! ${currentPuzzle.reason} Find the line the engine wants instead.`
+        );
+      } else {
+        setFeedback(`${move.san} is not the engine's line here. Look again from this position.`);
+      }
       return;
     }
 
-    playChessSound('error');
-    onAnswer(currentPuzzle.id, false);
-    setStreak(0);
-    setStatus('wrong');
-    if (playedUci === currentPuzzle.playedMoveUci) {
-      setFeedback(
-        `That was your game move (${currentPuzzle.playedMoveSan})! ${currentPuzzle.reason} Try finding a stronger move.`
-      );
-    } else {
-      setFeedback(
-        `${move.san} isn't the strongest here — try looking for a sharper move or use a hint.`
-      );
-    }
+    playChessSound(soundKindFromSan(move.san));
+    setStatus('playing');
+    setProgress(progress + 1);
+    setFeedback(`Correct: ${move.san}.`);
   };
 
   const handleHint = () => {
@@ -207,20 +245,10 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const handleReveal = () => {
     if (!currentPuzzle) return;
     onAnswer(currentPuzzle.id, false);
-    const bestObj = uciToMoveObj(currentPuzzle.bestMoveUci);
-    if (bestObj) {
-      try {
-        const ch = new Chess(currentPuzzle.fen);
-        const mv = ch.move(bestObj);
-        setDisplayFen(ch.fen());
-        playChessSound(soundKindFromSan(mv.san));
-      } catch {
-        // ignore
-      }
-    }
+    setProgress(plan.length);
     setStatus('revealed');
     setStreak(0);
-    setFeedback(`Best move was ${currentPuzzle.bestMoveSan}.`);
+    setFeedback(`Full line: ${planLine?.sans.join(' ') ?? currentPuzzle.bestMoveSan}.`);
   };
 
   const goRelative = (delta: number) => {
@@ -232,20 +260,13 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   const arrows: BoardArrow[] = [];
   const highlightSquares: Record<string, string> = {};
-  let badge: BoardBadge | null = null;
+  const badge: BoardBadge | null = null;
 
-  if (currentPuzzle) {
-    const bestObj = uciToMoveObj(currentPuzzle.bestMoveUci);
-    if (bestObj) {
-      if (hintLevel >= 1 && status !== 'solved' && status !== 'revealed') {
-        highlightSquares[bestObj.from] = 'ring-4 ring-inset ring-amber-400 bg-amber-300/40';
-      }
-      if (hintLevel >= 2 || status === 'solved' || status === 'revealed') {
-        arrows.push({ from: bestObj.from, to: bestObj.to, color: 'green' });
-      }
-      if (status === 'solved') {
-        badge = { square: bestObj.to, label: '✓', bgClass: 'bg-emerald-600' };
-      }
+  if (expectedUci && status !== 'solved' && status !== 'revealed') {
+    const nextObj = uciToMoveObj(expectedUci);
+    if (nextObj) {
+      if (hintLevel >= 1) highlightSquares[nextObj.from] = 'ring-4 ring-inset ring-amber-400 bg-amber-300/40';
+      if (hintLevel >= 2) arrows.push({ from: nextObj.from, to: nextObj.to, color: 'green' });
     }
   }
 
@@ -391,7 +412,11 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                 <span className="rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-800">
                   {currentPuzzle.playedMoveSan}
                 </span>
-                . Tap a piece to find the better move.
+                . Find the next {planUserMoves} best move{planUserMoves > 1 ? 's' : ''} in a row. The opponent's replies are played for you.
+              </p>
+
+              <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                Found {userFound} of {planUserMoves} moves
               </p>
 
               {/* Status Feedback */}
