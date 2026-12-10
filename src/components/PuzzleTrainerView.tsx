@@ -22,6 +22,7 @@ import { CATEGORY_LABELS } from '../analysis/gameRunner';
 import { buildLineSteps, applyUci, puzzlePlan, type LineSteps } from '../analysis/lineSteps';
 import { isDue, isLearned, getDailySet, markDailyDone, type ReviewMap } from '../storage/puzzleReview';
 import { judgeUserMove } from '../analysis/puzzleJudge';
+import { getSharedEngine } from '../engine/stockfishEngine';
 import { uciToMoveObj } from '../analysis/chessHelpers';
 import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
 import type { BoardThemeId } from './boardThemes';
@@ -75,6 +76,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [replyUci, setReplyUci] = useState<string | null>(null);
   const [missed, setMissed] = useState(false);
   const [todayOnly, setTodayOnly] = useState(false);
+  // After solving, you can keep playing from the final position; the engine answers.
+  const [playOn, setPlayOn] = useState(false);
   const [dailyVersion, setDailyVersion] = useState(0);
 
   // Sync if caller passes a new initialPuzzleId
@@ -128,6 +131,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     setHistory([]);
     setReplyUci(null);
     setMissed(false);
+    setPlayOn(false);
   };
 
   // Plays the opponent's replies and completes the puzzle when the whole line is found.
@@ -173,6 +177,40 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     }
     return undefined;
   }, [history, status, currentPuzzle?.id, missed, replyUci]);
+
+  // In free play after a solve, the engine answers each of your moves.
+  useEffect(() => {
+    if (!playOn || !currentPuzzle || (status !== 'solved' && status !== 'revealed')) return;
+    if (history.length % 2 !== 1) return;
+    const line = buildLineSteps(currentPuzzle.fen, history);
+    const fen = line.fens[line.fens.length - 1];
+    if (new Chess(fen).isGameOver()) {
+      setFeedback('The game is over. Press Retry Puzzle to start again.');
+      return;
+    }
+    let cancelled = false;
+    setFeedback('The engine is thinking...');
+    getSharedEngine()
+      .evaluate(fen, 11)
+      .then((res) => {
+        if (cancelled) return;
+        const best = res.bestMoveUci;
+        const reply = best && best.length >= 4 ? applyUci(fen, best) : null;
+        if (!reply) {
+          setFeedback('The engine has no reply here. Your move.');
+          return;
+        }
+        playChessSound(soundKindFromSan(reply.san));
+        setHistory((h) => [...h, best]);
+        setFeedback(`The engine plays ${reply.san}. Your move.`);
+      })
+      .catch(() => {
+        if (!cancelled) setFeedback('The engine could not reply. Try another move.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [playOn, history, status, currentPuzzle?.id]);
 
   if (puzzles.length === 0) {
     return (
@@ -239,8 +277,11 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   const handleUserMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
     if (!currentPuzzle || !boardLine) return;
-    if (status === 'solved' || status === 'revealed' || status === 'checking') return;
-    if (progress % 2 !== 0 || progress >= plan.length) return;
+    if (status === 'checking') return;
+    const finished = status === 'solved' || status === 'revealed';
+    if (finished && !playOn) return;
+    if (progress % 2 !== 0) return;
+    if (!finished && progress >= plan.length) return;
 
     const chess = new Chess(activeFen);
     let move;
@@ -250,6 +291,14 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       return;
     }
     const playedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
+
+    if (finished) {
+      // Free play after the puzzle: no scoring, the engine answers next.
+      playChessSound(soundKindFromSan(move.san));
+      setHistory((h) => [...h, playedUci]);
+      setFeedback(`You played ${move.san}. The engine is replying...`);
+      return;
+    }
 
     if (expectedUci && playedUci === expectedUci) {
       acceptMove(playedUci, move.san, null, '');
@@ -607,6 +656,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                     </button>
                   </>
                 ) : (
+                  <>
                   <button
                     type="button"
                     onClick={() => resetPuzzleState(currentPuzzle.id)}
@@ -615,6 +665,19 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                     <RotateCcw className="h-3.5 w-3.5" />
                     Retry Puzzle
                   </button>
+                  <button
+                    type="button"
+                    disabled={playOn}
+                    onClick={() => {
+                      setPlayOn(true);
+                      setFeedback('Keep playing from here. The engine answers each of your moves.');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    {playOn ? 'Playing on' : 'Keep playing from here'}
+                  </button>
+                  </>
                 )}
 
                 <div className="ml-auto flex flex-wrap items-center gap-3">
