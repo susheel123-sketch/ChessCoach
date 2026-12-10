@@ -20,7 +20,8 @@ import type {
 } from '../types/chess';
 import { CATEGORY_LABELS } from '../analysis/gameRunner';
 import { buildLineSteps, applyUci, puzzlePlan, type LineSteps } from '../analysis/lineSteps';
-import { isDue, isLearned, type ReviewMap } from '../storage/puzzleReview';
+import { isDue, isLearned, getDailySet, markDailyDone, type ReviewMap } from '../storage/puzzleReview';
+import { judgeUserMove } from '../analysis/puzzleJudge';
 import { uciToMoveObj } from '../analysis/chessHelpers';
 import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
 import type { BoardThemeId } from './boardThemes';
@@ -61,16 +62,20 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [dueOnly, setDueOnly] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(initialPuzzleId);
-  const [status, setStatus] = useState<'playing' | 'wrong' | 'solved' | 'revealed'>('playing');
+  const [status, setStatus] = useState<'playing' | 'checking' | 'wrong' | 'solved' | 'revealed'>('playing');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
   const [displayFen, setDisplayFen] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
   const [lineView, setLineView] = useState<'best' | 'punish' | null>(null);
   const [lineStep, setLineStep] = useState(0);
-  // How many plies of the engine line are on the board (even = your turn).
-  const [progress, setProgress] = useState(0);
+  // Moves played on the board from the puzzle position (UCI). Even length = your turn.
+  const [history, setHistory] = useState<string[]>([]);
+  // Engine's reply after a move that differs from the stored line.
+  const [replyUci, setReplyUci] = useState<string | null>(null);
   const [missed, setMissed] = useState(false);
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [dailyVersion, setDailyVersion] = useState(0);
 
   // Sync if caller passes a new initialPuzzleId
   const [prevInitialId, setPrevInitialId] = useState<string | null>(initialPuzzleId);
@@ -85,15 +90,19 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     }
   }
 
+  const daily = useMemo(() => getDailySet(puzzles, reviewMap), [puzzles, dailyVersion]);
+  const dailyDoneCount = daily.done.length;
+
   const filteredPuzzles = useMemo(() => {
     return puzzles.filter((p) => {
       if (severityFilter !== 'all' && p.severity !== severityFilter) return false;
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (phaseFilter !== 'all' && p.phase !== phaseFilter) return false;
       if (dueOnly && !isDue(reviewMap[p.id])) return false;
+      if (todayOnly && !daily.ids.includes(p.id)) return false;
       return true;
     });
-  }, [puzzles, severityFilter, categoryFilter, phaseFilter, dueOnly, reviewMap]);
+  }, [puzzles, severityFilter, categoryFilter, phaseFilter, dueOnly, reviewMap, todayOnly, daily]);
 
   const currentIndex = useMemo(() => {
     if (filteredPuzzles.length === 0) return -1;
@@ -116,7 +125,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     setDisplayFen(null);
     setLineView(null);
     setLineStep(0);
-    setProgress(0);
+    setHistory([]);
+    setReplyUci(null);
     setMissed(false);
   };
 
@@ -124,29 +134,45 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   useEffect(() => {
     if (!currentPuzzle || status !== 'playing') return;
     const planNow = puzzlePlan(currentPuzzle);
-    if (progress >= planNow.length) {
+    const len = history.length;
+
+    const finish = () => {
       setStatus('solved');
+      if (!missed) onAnswer(currentPuzzle.id, true);
+      markDailyDone(currentPuzzle.id);
+      setDailyVersion((v) => v + 1);
+    };
+
+    if (len >= planNow.length) {
+      finish();
       setFeedback(
         missed
           ? 'Line complete. Open the line below to see why each move works.'
           : 'Whole line found without a mistake. Good calculation.'
       );
-      if (!missed) onAnswer(currentPuzzle.id, true);
       setStreak((st) => st + 1);
       return;
     }
-    if (progress % 2 === 1) {
+    if (len % 2 === 1) {
+      const onPlanNow = history.every((uci, i) => uci === planNow[i]);
+      const reply = onPlanNow ? planNow[len] : replyUci;
+      if (!reply) {
+        finish();
+        setFeedback('The line ends here.');
+        return;
+      }
       const timer = window.setTimeout(() => {
-        const line = buildLineSteps(currentPuzzle.fen, planNow.slice(0, progress + 1));
-        const reply = line.sans[progress];
-        if (reply) playChessSound(soundKindFromSan(reply));
-        setProgress((pr) => pr + 1);
-        setFeedback(reply ? `The opponent replies ${reply}. Your move.` : 'Your move.');
+        const before = buildLineSteps(currentPuzzle.fen, history);
+        const res = applyUci(before.fens[before.fens.length - 1], reply);
+        if (!res) return;
+        playChessSound(soundKindFromSan(res.san));
+        setHistory((h) => [...h, reply]);
+        setFeedback(`The opponent replies ${res.san}. Your move.`);
       }, 700);
       return () => window.clearTimeout(timer);
     }
     return undefined;
-  }, [progress, status, currentPuzzle?.id, missed]);
+  }, [history, status, currentPuzzle?.id, missed, replyUci]);
 
   if (puzzles.length === 0) {
     return (
@@ -175,10 +201,13 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const plan = currentPuzzle ? puzzlePlan(currentPuzzle) : [];
   const planLine: LineSteps | null = currentPuzzle ? buildLineSteps(currentPuzzle.fen, plan) : null;
   const planUserMoves = Math.ceil(plan.length / 2);
+  const progress = history.length;
+  const onPlan = history.every((uci, i) => uci === plan[i]);
   const userFound = Math.ceil(progress / 2);
-  const userTurnNow = progress % 2 === 0 && progress < plan.length;
-  const expectedUci: string | null = userTurnNow ? plan[progress] : null;
-  const activeFen = planLine ? planLine.fens[Math.min(progress, planLine.fens.length - 1)] : displayFen ?? '';
+  const userTurnNow = progress % 2 === 0 && progress < plan.length && status !== 'checking';
+  const expectedUci: string | null = userTurnNow && onPlan ? plan[progress] : null;
+  const boardLine: LineSteps | null = currentPuzzle ? buildLineSteps(currentPuzzle.fen, history) : null;
+  const activeFen = boardLine ? boardLine.fens[boardLine.fens.length - 1] : displayFen ?? '';
 
   // Line playback: the engine's best line, and what the opponent gets after your game move.
   const bestLine: LineSteps | null = planLine;
@@ -200,9 +229,18 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     return isWhite ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
   };
 
+  const acceptMove = (uci: string, san: string, reply: string | null, note: string) => {
+    playChessSound(soundKindFromSan(san));
+    setReplyUci(reply);
+    setHistory((h) => [...h, uci]);
+    setStatus('playing');
+    setFeedback(`Correct: ${san}.${note}`);
+  };
+
   const handleUserMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
-    if (!currentPuzzle || expectedUci === null) return;
-    if (status === 'solved' || status === 'revealed') return;
+    if (!currentPuzzle || !boardLine) return;
+    if (status === 'solved' || status === 'revealed' || status === 'checking') return;
+    if (progress % 2 !== 0 || progress >= plan.length) return;
 
     const chess = new Chess(activeFen);
     let move;
@@ -211,30 +249,45 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     } catch {
       return;
     }
-
     const playedUci = `${move.from}${move.to}${move.promotion ?? ''}`;
-    if (playedUci !== expectedUci) {
-      playChessSound('error');
-      setStreak(0);
-      setStatus('wrong');
-      if (!missed) {
-        setMissed(true);
-        onAnswer(currentPuzzle.id, false);
-      }
-      if (progress === 0 && playedUci === currentPuzzle.playedMoveUci) {
-        setFeedback(
-          `That was your game move (${currentPuzzle.playedMoveSan})! ${currentPuzzle.reason} Find the line the engine wants instead.`
-        );
-      } else {
-        setFeedback(`${move.san} is not the engine's line here. Look again from this position.`);
-      }
+
+    if (expectedUci && playedUci === expectedUci) {
+      acceptMove(playedUci, move.san, null, '');
       return;
     }
 
-    playChessSound(soundKindFromSan(move.san));
-    setStatus('playing');
-    setProgress(progress + 1);
-    setFeedback(`Correct: ${move.san}.`);
+    // Not the stored line: the engine judges the move instead of rejecting it outright.
+    setStatus('checking');
+    setFeedback('Checking your move with the engine...');
+    judgeUserMove(activeFen, playedUci)
+      .then((res) => {
+        if (res.ok) {
+          acceptMove(
+            playedUci,
+            move.san,
+            res.replyUci,
+            res.lossCp === 0 ? ' Also the engine\'s top choice.' : ` Another strong move (loses only ${res.lossCp} centipawns).`
+          );
+          return;
+        }
+        playChessSound('error');
+        setStreak(0);
+        setStatus('wrong');
+        if (!missed) {
+          setMissed(true);
+          onAnswer(currentPuzzle.id, false);
+        }
+        const isGameMove = progress === 0 && playedUci === currentPuzzle.playedMoveUci;
+        setFeedback(
+          isGameMove
+            ? `That was your game move (${currentPuzzle.playedMoveSan})! ${currentPuzzle.reason} Find a line the engine accepts.`
+            : `${move.san} loses about ${res.lossCp} centipawns. Look for a move that keeps the position.`
+        );
+      })
+      .catch(() => {
+        setStatus('playing');
+        setFeedback('Could not check that move. Try again.');
+      });
   };
 
   const handleHint = () => {
@@ -245,7 +298,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const handleReveal = () => {
     if (!currentPuzzle) return;
     onAnswer(currentPuzzle.id, false);
-    setProgress(plan.length);
+    setHistory(plan);
     setStatus('revealed');
     setStreak(0);
     setFeedback(`Full line: ${planLine?.sans.join(' ') ?? currentPuzzle.bestMoveSan}.`);
@@ -272,6 +325,30 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Today's practice */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+        <div>
+          <p className="text-sm font-bold text-emerald-900">Today's practice</p>
+          <p className="text-xs text-emerald-800">
+            {daily.ids.length === 0
+              ? 'Nothing is due today. Come back tomorrow, or practise all puzzles.'
+              : `${dailyDoneCount} of ${daily.ids.length} done today`}
+          </p>
+        </div>
+        {daily.ids.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setTodayOnly((v) => !v);
+              resetPuzzleState(null);
+            }}
+            className="rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+          >
+            {todayOnly ? 'Show all puzzles' : "Practise today's set"}
+          </button>
+        )}
+      </div>
+
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -504,7 +581,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
               {/* Action Buttons */}
               <div className="mt-4 flex flex-wrap gap-2">
-                {status === 'playing' || status === 'wrong' ? (
+                {status === 'playing' || status === 'wrong' || status === 'checking' ? (
                   <>
                     <button
                       type="button"

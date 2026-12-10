@@ -72,3 +72,37 @@ describe('puzzle plan', () => {
     expect(puzzlePlan({ bestMoveUci: 'd2d4', bestPvUci: ['e2e4'] })).toEqual(['d2d4']);
   });
 });
+
+import { pickDailyIds, dayKey } from '../../storage/puzzleReview';
+import { isAcceptableLoss, ACCEPT_LOSS_CP } from '../puzzleJudge';
+
+describe("today's set", () => {
+  it('picks due puzzles with blunders first, skipping learned ones', () => {
+    const puzzles = [
+      { id: 'a', severity: 'inaccuracy' },
+      { id: 'b', severity: 'blunder' },
+      { id: 'c', severity: 'mistake' },
+      { id: 'd', severity: 'blunder' },
+    ];
+    const map = { d: { correct: 2, due: 0, learned: true } };
+    const ids = pickDailyIds(puzzles, map, 1_000, 2);
+    expect(ids).toEqual(['b', 'c']);
+  });
+
+  it('caps the set at the requested size', () => {
+    const puzzles = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, severity: 'blunder' }));
+    expect(pickDailyIds(puzzles, {}, 1_000, 5)).toHaveLength(5);
+  });
+
+  it('formats the day as YYYY-MM-DD', () => {
+    expect(dayKey(new Date(2026, 11, 9, 12).getTime())).toBe('2026-12-09');
+  });
+});
+
+describe('move judge threshold', () => {
+  it('accepts moves within the threshold and rejects bigger losses', () => {
+    expect(isAcceptableLoss(0)).toBe(true);
+    expect(isAcceptableLoss(ACCEPT_LOSS_CP)).toBe(true);
+    expect(isAcceptableLoss(ACCEPT_LOSS_CP + 1)).toBe(false);
+  });
+});
