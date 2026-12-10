@@ -131,6 +131,8 @@ export interface PuzzleItem {
     to: string;
     san: string;
   } | null;
+  /** Engine line the opponent gets after your game move (UCI). Missing on older saves. */
+  punishPvUci?: string[];
 }
 
 export interface FetchFilter {

@@ -19,6 +19,8 @@ import type {
   PuzzleItem,
 } from '../types/chess';
 import { CATEGORY_LABELS } from '../analysis/gameRunner';
+import { buildLineSteps, applyUci, type LineSteps } from '../analysis/lineSteps';
+import { isDue, isLearned, type ReviewMap } from '../storage/puzzleReview';
 import { uciToMoveObj } from '../analysis/chessHelpers';
 import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
 import type { BoardThemeId } from './boardThemes';
@@ -28,8 +30,8 @@ import { CategoryBadge, SeverityBadge } from './SeverityBadge';
 
 interface PuzzleTrainerViewProps {
   puzzles: PuzzleItem[];
-  solvedIds: Set<string>;
-  onMarkSolved: (puzzleId: string) => void;
+  reviewMap: ReviewMap;
+  onAnswer: (puzzleId: string, correct: boolean) => void;
   initialPuzzleId: string | null;
   isAnalyzing: boolean;
   boardTheme: BoardThemeId;
@@ -42,8 +44,8 @@ interface PuzzleTrainerViewProps {
 
 export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   puzzles,
-  solvedIds,
-  onMarkSolved,
+  reviewMap,
+  onAnswer,
   initialPuzzleId,
   isAnalyzing,
   boardTheme,
@@ -56,7 +58,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [severityFilter, setSeverityFilter] = useState<'all' | MistakeSeverity>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | MistakeCategory>('all');
   const [phaseFilter, setPhaseFilter] = useState<'all' | GamePhase>('all');
-  const [unsolvedOnly, setUnsolvedOnly] = useState(false);
+  const [dueOnly, setDueOnly] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(initialPuzzleId);
   const [status, setStatus] = useState<'playing' | 'wrong' | 'solved' | 'revealed'>('playing');
@@ -64,6 +66,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
   const [displayFen, setDisplayFen] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
+  const [lineView, setLineView] = useState<'best' | 'punish' | null>(null);
+  const [lineStep, setLineStep] = useState(0);
 
   // Sync if caller passes a new initialPuzzleId
   const [prevInitialId, setPrevInitialId] = useState<string | null>(initialPuzzleId);
@@ -83,10 +87,10 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       if (severityFilter !== 'all' && p.severity !== severityFilter) return false;
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (phaseFilter !== 'all' && p.phase !== phaseFilter) return false;
-      if (unsolvedOnly && solvedIds.has(p.id)) return false;
+      if (dueOnly && !isDue(reviewMap[p.id])) return false;
       return true;
     });
-  }, [puzzles, severityFilter, categoryFilter, phaseFilter, unsolvedOnly, solvedIds]);
+  }, [puzzles, severityFilter, categoryFilter, phaseFilter, dueOnly, reviewMap]);
 
   const currentIndex = useMemo(() => {
     if (filteredPuzzles.length === 0) return -1;
@@ -98,6 +102,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   }, [filteredPuzzles, selectedId]);
 
   const currentPuzzle = currentIndex >= 0 ? filteredPuzzles[currentIndex] : null;
+  const learnedCount = puzzles.filter((p) => isLearned(reviewMap[p.id])).length;
+  const dueCount = puzzles.filter((p) => isDue(reviewMap[p.id])).length;
 
   const resetPuzzleState = (nextId: string | null) => {
     setSelectedId(nextId);
@@ -105,6 +111,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     setFeedback(null);
     setHintLevel(0);
     setDisplayFen(null);
+    setLineView(null);
+    setLineStep(0);
   };
 
   if (puzzles.length === 0) {
@@ -133,6 +141,26 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   const activeFen = displayFen ?? currentPuzzle?.fen ?? '';
 
+  // Line playback: the engine's best line, and what the opponent gets after your game move.
+  const bestLine: LineSteps | null = currentPuzzle ? buildLineSteps(currentPuzzle.fen, currentPuzzle.bestPvUci) : null;
+  const punishUci = currentPuzzle?.punishPvUci ?? [];
+  const punishLine: LineSteps | null = (() => {
+    if (!currentPuzzle || punishUci.length === 0) return null;
+    const afterPlayed = applyUci(currentPuzzle.fen, currentPuzzle.playedMoveUci);
+    return afterPlayed ? buildLineSteps(afterPlayed.fen, punishUci) : null;
+  })();
+  const activeLine = lineView === 'best' ? bestLine : lineView === 'punish' ? punishLine : null;
+  const showingLine = activeLine !== null;
+  const boardFen = activeLine ? activeLine.fens[Math.min(lineStep, activeLine.fens.length - 1)] : activeFen;
+  const lineMoveLabel = (line: LineSteps, i: number, san: string): string => {
+    const start = line.fens[0].split(' ');
+    const fullMove = Number(start[5]) || 1;
+    const whiteFirst = start[1] === 'w';
+    const isWhite = whiteFirst ? i % 2 === 0 : i % 2 === 1;
+    const moveNo = fullMove + Math.floor((i + (whiteFirst ? 0 : 1)) / 2);
+    return isWhite ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
+  };
+
   const handleUserMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
     if (!currentPuzzle || status === 'solved' || status === 'revealed') return;
 
@@ -151,12 +179,13 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       setDisplayFen(chess.fen());
       setStatus('solved');
       setFeedback(`Spot on! ${currentPuzzle.bestMoveSan} is Stockfish's top move.`);
-      onMarkSolved(currentPuzzle.id);
+      onAnswer(currentPuzzle.id, true);
       setStreak((s) => s + 1);
       return;
     }
 
     playChessSound('error');
+    onAnswer(currentPuzzle.id, false);
     setStreak(0);
     setStatus('wrong');
     if (playedUci === currentPuzzle.playedMoveUci) {
@@ -177,6 +206,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   const handleReveal = () => {
     if (!currentPuzzle) return;
+    onAnswer(currentPuzzle.id, false);
     const bestObj = uciToMoveObj(currentPuzzle.bestMoveUci);
     if (bestObj) {
       try {
@@ -274,14 +304,14 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700">
             <input
               type="checkbox"
-              checked={unsolvedOnly}
+              checked={dueOnly}
               onChange={(e) => {
-                setUnsolvedOnly(e.target.checked);
+                setDueOnly(e.target.checked);
                 resetPuzzleState(null);
               }}
               className="accent-emerald-700"
             />
-            Unsolved only
+            Due for review
           </label>
         </div>
 
@@ -292,7 +322,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
             Streak: {streak}
           </span>
           <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-800">
-            Solved: {solvedIds.size}/{puzzles.length}
+            Learned: {learnedCount}/{puzzles.length} · Due: {dueCount}
           </span>
         </div>
       </div>
@@ -308,7 +338,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
               setSeverityFilter('all');
               setCategoryFilter('all');
               setPhaseFilter('all');
-              setUnsolvedOnly(false);
+              setDueOnly(false);
               resetPuzzleState(null);
             }}
             className="mt-3 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
@@ -322,7 +352,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
           <div className="lg:col-span-6">
             <div className="mx-auto w-full max-w-[480px]">
               <ChessBoard
-                fen={activeFen}
+                fen={boardFen}
                 orientation={currentPuzzle.userColor}
                 interactive={status === 'playing' || status === 'wrong'}
                 onUserMove={handleUserMove}
@@ -331,9 +361,9 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                     ? currentPuzzle.prevOpponentMove
                     : null
                 }
-                arrows={arrows}
-                highlightSquares={highlightSquares}
-                badge={badge}
+                arrows={showingLine ? [] : arrows}
+                highlightSquares={showingLine ? {} : highlightSquares}
+                badge={showingLine ? null : badge}
                 theme={boardTheme}
               />
             </div>
@@ -392,6 +422,58 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                       </p>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* Line playback */}
+              {(status === 'solved' || status === 'revealed') && (bestLine || punishLine) && (
+                <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3">
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {bestLine && (
+                      <button type="button" onClick={() => { setLineView('best'); setLineStep(0); }}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${lineView === 'best' ? 'bg-emerald-700 text-white' : 'border border-stone-300 bg-white text-stone-700'}`}>
+                        Best line
+                      </button>
+                    )}
+                    {punishLine && (
+                      <button type="button" onClick={() => { setLineView('punish'); setLineStep(0); }}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${lineView === 'punish' ? 'bg-rose-700 text-white' : 'border border-stone-300 bg-white text-stone-700'}`}>
+                        What {currentPuzzle.playedMoveSan} allowed
+                      </button>
+                    )}
+                    {showingLine && (
+                      <button type="button" onClick={() => setLineView(null)} className="ml-auto text-xs font-semibold text-stone-500 hover:underline">
+                        Hide
+                      </button>
+                    )}
+                  </div>
+                  {activeLine && (
+                    <>
+                      <p className="text-sm leading-relaxed text-stone-800">
+                        {activeLine.sans.map((san, i) => (
+                          <span key={i} className={`mr-1.5 whitespace-nowrap ${i === lineStep - 1 ? 'font-bold text-amber-800' : ''}`}>
+                            {lineMoveLabel(activeLine, i, san)}
+                          </span>
+                        ))}
+                      </p>
+                      <p className="mt-2 min-h-[2.5rem] text-sm text-stone-700">
+                        {lineStep === 0
+                          ? 'Press Next to play the first move.'
+                          : `${lineMoveLabel(activeLine, lineStep - 1, activeLine.sans[lineStep - 1])}: ${activeLine.hints[lineStep - 1] || 'a developing or supporting move'}.`}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between">
+                        <button type="button" onClick={() => setLineStep((s) => Math.max(0, s - 1))} disabled={lineStep === 0}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                          <ChevronLeft className="h-3 w-3" /> Back
+                        </button>
+                        <span className="text-xs text-stone-500">Step {lineStep} of {activeLine.sans.length}</span>
+                        <button type="button" onClick={() => setLineStep((s) => Math.min(activeLine.sans.length, s + 1))} disabled={lineStep >= activeLine.sans.length}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                          Next <ChevronRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 

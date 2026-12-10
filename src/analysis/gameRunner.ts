@@ -340,6 +340,7 @@ export function buildCrossGameInsights(
             bestMoveUci: mv.bestMoveUci,
             bestMoveSan: mv.bestMoveSan,
             bestPvUci: mv.bestPvUci,
+            punishPvUci: mv.opponentPvUci,
             severity: mv.severity,
             category: mv.category,
             phase: mv.phase,

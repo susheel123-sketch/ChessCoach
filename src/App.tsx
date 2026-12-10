@@ -23,8 +23,8 @@ import {
   saveGames,
   loadSolvedPuzzleIds,
   saveCachedAnalysis,
-  saveSolvedPuzzleIds,
 } from './storage/analysisCache';
+import { loadReviewMap, recordAnswer, saveReviewMap, type ReviewMap } from './storage/puzzleReview';
 import type { AnalyzedGame, FetchFilter, GameRecord } from './types/chess';
 import {
   loadBoardTheme,
@@ -80,7 +80,7 @@ export function App() {
     () => loadSavedGames()[0]?.id ?? null
   );
   const [practicePuzzleId, setPracticePuzzleId] = useState<string | null>(null);
-  const [solvedIds, setSolvedIds] = useState<Set<string>>(() => loadSolvedPuzzleIds());
+  const [reviewMap, setReviewMap] = useState<ReviewMap>(() => loadReviewMap(loadSolvedPuzzleIds()));
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
   const [botStartPos, setBotStartPos] = useState<BotStartPosition | null>(null);
@@ -245,11 +245,10 @@ export function App() {
     // Analyses are kept regardless of depth: a game analysed once stays analysed.
   };
 
-  const handleMarkSolved = (puzzleId: string) => {
-    setSolvedIds((prev) => {
-      const next = new Set(prev);
-      next.add(puzzleId);
-      saveSolvedPuzzleIds(next);
+  const handleAnswer = (puzzleId: string, correct: boolean) => {
+    setReviewMap((prev) => {
+      const next = recordAnswer(prev, puzzleId, correct);
+      saveReviewMap(next);
       return next;
     });
   };
@@ -454,8 +453,8 @@ export function App() {
         {activeTab === 'practice' && (
           <PuzzleTrainerView
             puzzles={insights.puzzles}
-            solvedIds={solvedIds}
-            onMarkSolved={handleMarkSolved}
+            reviewMap={reviewMap}
+            onAnswer={handleAnswer}
             initialPuzzleId={practicePuzzleId}
             isAnalyzing={isAnalyzing}
             boardTheme={boardTheme}
