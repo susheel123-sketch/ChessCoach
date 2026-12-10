@@ -6,6 +6,7 @@ import {
   findTreeNode,
   searchLibrary,
   sanForMove,
+  shortVariationName,
   type ExplorerStats,
   type LibraryOpening,
   type SavedLine,
@@ -58,7 +59,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     const found = findTreeNode(path, tree);
     if (found) return found;
     // A line you played on the board that isn't in the library or your saved lines yet.
-    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null };
+    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity };
   }, [path, tree]);
 
   const boardFen = useMemo(() => fenAfter(path), [path]);
@@ -204,6 +205,12 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 </>
               ) : node.savedName ? (
                 <p className="text-base font-bold text-stone-900">{node.savedName}</p>
+              ) : node.label && path.length > 0 ? (
+                <>
+                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Inside</p>
+                  <p className="text-base font-bold text-stone-900">{node.label}</p>
+                  <p className="mt-1 text-xs text-stone-500">No line ends exactly here. Pick a move below to go deeper.</p>
+                </>
               ) : (
                 <p className="text-sm font-semibold text-stone-700">
                   {path.length === 0 ? 'Play a first move, or pick one below.' : 'No named opening here. This is your own line.'}
@@ -260,7 +267,11 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                           <span className="w-16 shrink-0 font-mono text-sm font-bold text-stone-900">{moveLabel(path.length, child.san)}</span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm text-stone-800">
-                              {child.opening?.name ?? child.savedName ?? `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`}
+                              {child.opening?.name ??
+                                child.savedName ??
+                                (child.label
+                                  ? shortVariationName(child.label, node.label)
+                                  : `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`)}
                             </span>
                             {child.mine && <span className="block text-xs font-semibold text-emerald-700">Your line</span>}
                           </span>

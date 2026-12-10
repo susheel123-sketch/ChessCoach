@@ -4,6 +4,7 @@ import {
   buildBeatMeReport,
   buildExplorerStats,
   buildOpeningTree,
+  shortVariationName,
   findTreeNode,
   OPENING_TREE,
   openingsOnPath,
@@ -231,5 +232,26 @@ describe('your saved lines', () => {
 
   it('returns nothing for data that is not a list', () => {
     expect(parseSavedLines({ not: 'a list' })).toEqual([]);
+  });
+});
+
+describe('branch labels', () => {
+  it('names the branch that starts a variation, even when no line ends there', () => {
+    const node = findTreeNode(['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'e3', 'Be7', 'cxd5']);
+    expect(node).not.toBeNull();
+    expect(node!.opening).toBeNull();
+    expect(node!.label).toContain('Exchange Variation');
+  });
+
+  it('labels each branch with the family name of its shortest line', () => {
+    const qg = findTreeNode(['d4', 'd5', 'c4']);
+    expect(qg?.label).toContain("Queen's Gambit");
+  });
+
+  it('shortens a variation name under its parent', () => {
+    expect(
+      shortVariationName("Queen's Gambit Declined: Exchange Variation", "Queen's Gambit Declined")
+    ).toBe('Exchange Variation');
+    expect(shortVariationName('Sicilian Defense', null)).toBe('Sicilian Defense');
   });
 });

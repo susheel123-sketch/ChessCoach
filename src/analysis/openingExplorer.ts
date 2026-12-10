@@ -136,6 +136,10 @@ export interface TreeNode {
   mine: boolean;
   /** Name of your saved line that ends exactly here, if any. */
   savedName: string | null;
+  /** Name of the shortest library line that passes through here: the family this branch belongs to. */
+  label: string | null;
+  /** Length of the line that gave `label`. */
+  labelDepth: number;
 }
 
 function makeNode(san: string, path: string[]): TreeNode {
@@ -148,6 +152,8 @@ function makeNode(san: string, path: string[]): TreeNode {
     lineCount: 0,
     mine: false,
     savedName: null,
+    label: null,
+    labelDepth: Infinity,
   };
 }
 
@@ -165,6 +171,10 @@ export function buildOpeningTree(library: LibraryOpening[] = OPENING_LIBRARY): T
         node.children.set(san, child);
       }
       child.lineCount += 1;
+      if (line.moves.length < child.labelDepth) {
+        child.label = line.name;
+        child.labelDepth = line.moves.length;
+      }
       node = child;
     }
     if (!node.opening) node.opening = line;
@@ -309,4 +319,13 @@ export function sanForMove(fen: string, from: string, to: string, promotion?: st
   } catch {
     return null;
   }
+}
+
+/**
+ * Shortens a line name for display under its parent branch.
+ * "Queen's Gambit Declined: Exchange Variation" under "Queen's Gambit Declined" becomes "Exchange Variation".
+ */
+export function shortVariationName(name: string, parent: string | null): string {
+  if (parent && name.startsWith(`${parent}: `)) return name.slice(parent.length + 2);
+  return name;
 }
