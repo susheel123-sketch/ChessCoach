@@ -132,10 +132,23 @@ export interface TreeNode {
   opening: LibraryOpening | null;
   /** How many library lines pass through this position. */
   lineCount: number;
+  /** True if one of your saved lines passes through this position. */
+  mine: boolean;
+  /** Name of your saved line that ends exactly here, if any. */
+  savedName: string | null;
 }
 
 function makeNode(san: string, path: string[]): TreeNode {
-  return { san, path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0 };
+  return {
+    san,
+    path,
+    key: path.join(' '),
+    children: new Map(),
+    opening: null,
+    lineCount: 0,
+    mine: false,
+    savedName: null,
+  };
 }
 
 export function buildOpeningTree(library: LibraryOpening[] = OPENING_LIBRARY): TreeNode {
@@ -254,4 +267,46 @@ export function buildBeatMeReport(
   }
 
   return [...items.values()].sort((a, b) => b.count - a.count);
+}
+
+// ---- Your own saved lines (repertoire) ----
+
+export interface SavedLine {
+  id: string;
+  name: string;
+  /** SAN moves from the start, e.g. ["d4", "d5", "c4", "e6"]. */
+  moves: string[];
+  createdAt: number;
+}
+
+/** The library tree with your saved lines added on top. */
+export function buildRepertoireTree(saved: SavedLine[], library: LibraryOpening[] = OPENING_LIBRARY): TreeNode {
+  const root = buildOpeningTree(library);
+  for (const line of saved) {
+    let node = root;
+    const path: string[] = [];
+    for (const san of line.moves) {
+      path.push(san);
+      let child = node.children.get(san);
+      if (!child) {
+        child = makeNode(san, [...path]);
+        node.children.set(san, child);
+      }
+      child.mine = true;
+      node = child;
+    }
+    if (line.moves.length > 0) node.savedName = line.name;
+  }
+  return root;
+}
+
+/** SAN for a move made on the board, or null if it isn't legal. */
+export function sanForMove(fen: string, from: string, to: string, promotion?: string): string | null {
+  const chess = new Chess(fen);
+  try {
+    const move = chess.move({ from, to, promotion: promotion ?? 'q' });
+    return move.san;
+  } catch {
+    return null;
+  }
 }

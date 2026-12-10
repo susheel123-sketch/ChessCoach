@@ -1,27 +1,28 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronLeft, RotateCcw, Search } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { ChevronLeft, Download, RotateCcw, Save, Search, Trash2, Upload } from 'lucide-react';
 import { Chess } from 'chess.js';
 import {
-  OPENING_LIBRARY,
-  OPENING_TREE,
+  buildRepertoireTree,
   findTreeNode,
   searchLibrary,
+  sanForMove,
   type ExplorerStats,
   type LibraryOpening,
+  type SavedLine,
   type TreeNode,
 } from '../analysis/openingExplorer';
+import { loadSavedLines, parseSavedLines, storeSavedLines } from '../services/repertoireStore';
 import { ChessBoard } from './ChessBoard';
 
 const SEARCH_LIMIT = 40;
 
-/** Board position after a list of SAN moves. */
 function fenAfter(moves: string[]): string {
   const chess = new Chess();
   for (const san of moves) chess.move(san);
   return chess.fen();
 }
 
-/** "1. e4" for white's move, "1... e5" for black's, given how many plies came before. */
+/** "1. e4" for white's move, "1... e5" for black's. plyIndex = moves before it. */
 function moveLabel(plyIndex: number, san: string): string {
   const moveNo = Math.floor(plyIndex / 2) + 1;
   return plyIndex % 2 === 0 ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
@@ -31,6 +32,10 @@ function recordText(p: { wins: number; draws: number; losses: number }): string 
   return `${p.wins}W ${p.draws}D ${p.losses}L`;
 }
 
+function newId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 interface OpeningExplorerProps {
   stats: ExplorerStats;
 }
@@ -38,34 +43,97 @@ interface OpeningExplorerProps {
 export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   const [path, setPath] = useState<string[]>([]);
   const [query, setQuery] = useState('');
+  const [saved, setSaved] = useState<SavedLine[]>(() => loadSavedLines());
+  const [nameDraft, setNameDraft] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  const node: TreeNode | null = useMemo(() => findTreeNode(path, OPENING_TREE), [path]);
-  const safeNode = node ?? OPENING_TREE;
-  const boardFen = useMemo(() => fenAfter(safeNode.path), [safeNode]);
+  const updateSaved = (next: SavedLine[]) => {
+    setSaved(next);
+    storeSavedLines(next);
+  };
 
-  const yours = stats.byPath.get(safeNode.key);
+  const tree = useMemo(() => buildRepertoireTree(saved), [saved]);
+  const node: TreeNode = useMemo(() => {
+    const found = findTreeNode(path, tree);
+    if (found) return found;
+    // A line you played on the board that isn't in the library or your saved lines yet.
+    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null };
+  }, [path, tree]);
+
+  const boardFen = useMemo(() => fenAfter(path), [path]);
+  const yours = stats.byPath.get(node.key);
+  const matchingSaved = saved.find((line) => line.moves.join(' ') === node.key);
+
   const nextMoves = useMemo(
     () =>
-      [...safeNode.children.values()].sort((a, b) => {
+      [...node.children.values()].sort((a, b) => {
         const ga = stats.byPath.get(a.key)?.games ?? 0;
         const gb = stats.byPath.get(b.key)?.games ?? 0;
         if (gb !== ga) return gb - ga;
         if (b.lineCount !== a.lineCount) return b.lineCount - a.lineCount;
         return a.san.localeCompare(b.san);
       }),
-    [safeNode, stats]
+    [node, stats]
   );
 
   const searching = query.trim().length > 0;
-  const searchResults: LibraryOpening[] = useMemo(
-    () => (searching ? searchLibrary(query).slice(0, SEARCH_LIMIT) : []),
-    [query, searching]
-  );
-  const searchTotal = useMemo(() => (searching ? searchLibrary(query).length : 0), [query, searching]);
+  const searchAll = useMemo(() => (searching ? searchLibrary(query) : []), [query, searching]);
 
   const jumpTo = (moves: string[]) => {
     setQuery('');
+    setNotice(null);
     setPath(moves);
+  };
+
+  const onBoardMove = (from: string, to: string, promotion?: string) => {
+    const san = sanForMove(boardFen, from, to, promotion);
+    if (!san) return;
+    setNotice(null);
+    setPath([...path, san]);
+  };
+
+  const saveCurrentLine = () => {
+    if (path.length === 0) return;
+    if (matchingSaved) {
+      setNotice(`Already saved as "${matchingSaved.name}".`);
+      return;
+    }
+    const name = nameDraft.trim() || node.opening?.name || node.savedName || 'My line';
+    updateSaved([...saved, { id: newId(), name: name.slice(0, 80), moves: path, createdAt: Date.now() }]);
+    setNameDraft('');
+    setNotice(`Saved as "${name.slice(0, 80)}".`);
+  };
+
+  const deleteLine = (id: string) => {
+    updateSaved(saved.filter((line) => line.id !== id));
+    setNotice(null);
+  };
+
+  const exportLines = () => {
+    const blob = new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'my-openings.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importLines = async (file: File) => {
+    try {
+      const parsed = parseSavedLines(JSON.parse(await file.text()));
+      if (parsed.length === 0) {
+        setNotice('No valid lines found in that file.');
+        return;
+      }
+      const existing = new Set(saved.map((l) => l.moves.join(' ')));
+      const fresh = parsed.filter((l) => !existing.has(l.moves.join(' ')));
+      updateSaved([...saved, ...fresh.map((l) => ({ ...l, id: newId() }))]);
+      setNotice(`Imported ${fresh.length} line${fresh.length === 1 ? '' : 's'}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already there)` : ''}.`);
+    } catch {
+      setNotice('That file could not be read. Use a file made by Export.');
+    }
   };
 
   return (
@@ -84,17 +152,13 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
       {searching ? (
         <div className="space-y-2">
           <p className="text-xs text-stone-500">
-            {searchTotal} match{searchTotal === 1 ? '' : 'es'}
-            {searchTotal > SEARCH_LIMIT ? `, showing the first ${SEARCH_LIMIT}` : ''}. Click one to open it in the tree.
+            {searchAll.length} match{searchAll.length === 1 ? '' : 'es'}
+            {searchAll.length > SEARCH_LIMIT ? `, showing the first ${SEARCH_LIMIT}` : ''}. Click one to open it.
           </p>
           <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
-            {searchResults.map((o) => (
+            {searchAll.slice(0, SEARCH_LIMIT).map((o: LibraryOpening) => (
               <li key={`${o.eco}-${o.name}-${o.moves.join(' ')}`}>
-                <button
-                  type="button"
-                  onClick={() => jumpTo(o.moves)}
-                  className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50"
-                >
+                <button type="button" onClick={() => jumpTo(o.moves)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
                   <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{o.eco}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-stone-900">{o.name}</span>
@@ -106,109 +170,102 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
           </ul>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-[minmax(0,280px)_1fr]">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,320px)_1fr]">
           <div>
-            <div className="mx-auto w-full max-w-[280px]">
-              <ChessBoard fen={boardFen} interactive={false} />
+            <div className="mx-auto w-full max-w-[320px]">
+              <ChessBoard fen={boardFen} interactive onUserMove={onBoardMove} />
             </div>
+            <p className="mt-1 text-center text-xs text-stone-500">Drag or click a piece to play a move.</p>
             <div className="mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setPath(path.slice(0, -1))}
-                disabled={path.length === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3 w-3" /> Back
+              <button type="button" onClick={() => setPath(path.slice(0, -1))} disabled={path.length === 0} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                <ChevronLeft className="h-3 w-3" /> Undo
               </button>
-              <button
-                type="button"
-                onClick={() => setPath([])}
-                disabled={path.length === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40"
-              >
-                <RotateCcw className="h-3 w-3" /> Start
+              <button type="button" onClick={() => setPath([])} disabled={path.length === 0} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                <RotateCcw className="h-3 w-3" /> Start over
               </button>
             </div>
           </div>
 
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setPath([])}
-                className="rounded-md bg-stone-100 px-2 py-1 font-semibold text-stone-700 hover:bg-stone-200"
-              >
-                Start
-              </button>
+              <button type="button" onClick={() => setPath([])} className="rounded-md bg-stone-100 px-2 py-1 font-semibold text-stone-700 hover:bg-stone-200">Start</button>
               {path.map((san, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setPath(path.slice(0, i + 1))}
-                  className="rounded-md bg-stone-100 px-2 py-1 font-mono text-stone-700 hover:bg-stone-200"
-                >
+                <button key={i} type="button" onClick={() => setPath(path.slice(0, i + 1))} className="rounded-md bg-stone-100 px-2 py-1 font-mono text-stone-700 hover:bg-stone-200">
                   {moveLabel(i, san)}
                 </button>
               ))}
             </div>
 
             <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-              {safeNode.opening ? (
+              {node.opening ? (
                 <>
-                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{safeNode.opening.eco}</p>
-                  <p className="text-base font-bold text-stone-900">{safeNode.opening.name}</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{node.opening.eco}</p>
+                  <p className="text-base font-bold text-stone-900">{node.opening.name}</p>
                 </>
+              ) : node.savedName ? (
+                <p className="text-base font-bold text-stone-900">{node.savedName}</p>
               ) : (
                 <p className="text-sm font-semibold text-stone-700">
-                  {path.length === 0 ? 'Choose a first move' : 'No named opening ends here. Continue to see one.'}
+                  {path.length === 0 ? 'Play a first move, or pick one below.' : 'No named opening here. This is your own line.'}
                 </p>
               )}
-              <p className="mt-1 text-xs text-stone-500">
-                {safeNode.lineCount} named line{safeNode.lineCount === 1 ? '' : 's'} pass through this position
-              </p>
-              <p className="mt-2 text-sm text-stone-700">
-                {path.length === 0
-                  ? 'Your games: every game starts here.'
-                  : yours
-                  ? `You reached this position in ${yours.games} game${yours.games === 1 ? '' : 's'} (${recordText(yours)}).`
-                  : "You haven't reached this position in your fetched games."}
-              </p>
+              {path.length > 0 && (
+                <p className="mt-2 text-sm text-stone-700">
+                  {yours
+                    ? `You reached this position in ${yours.games} game${yours.games === 1 ? '' : 's'} (${recordText(yours)}).`
+                    : "You haven't reached this position in your fetched games."}
+                </p>
+              )}
             </div>
 
+            {path.length > 0 && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                {matchingSaved ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm text-emerald-900">
+                      Saved as <strong>{matchingSaved.name}</strong>
+                    </p>
+                    <button type="button" onClick={() => deleteLine(matchingSaved.id)} className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline">
+                      <Trash2 className="h-3 w-3" /> Remove
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      placeholder={node.opening?.name ?? 'Name this line (optional)'}
+                      className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                    <button type="button" onClick={saveCurrentLine} className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-800">
+                      <Save className="h-4 w-4" /> Save this line
+                    </button>
+                  </div>
+                )}
+                {notice && <p className="mt-2 text-xs text-emerald-900">{notice}</p>}
+              </div>
+            )}
+
             {nextMoves.length === 0 ? (
-              <p className="text-sm text-stone-600">No further lines in the library from here.</p>
+              <p className="text-sm text-stone-600">Nothing further is listed from here. Play a move on the board to add your own.</p>
             ) : (
               <div>
-                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-stone-500">
-                  Next moves ({nextMoves.length})
-                </p>
+                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-stone-500">Next moves</p>
                 <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
                   {nextMoves.map((child) => {
                     const mine = stats.byPath.get(child.key);
                     return (
                       <li key={child.key}>
-                        <button
-                          type="button"
-                          onClick={() => setPath(child.path)}
-                          className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50"
-                        >
-                          <span className="w-16 shrink-0 font-mono text-sm font-bold text-stone-900">
-                            {moveLabel(safeNode.path.length, child.san)}
-                          </span>
+                        <button type="button" onClick={() => setPath(child.path)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
+                          <span className="w-16 shrink-0 font-mono text-sm font-bold text-stone-900">{moveLabel(path.length, child.san)}</span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm text-stone-800">
-                              {child.opening ? child.opening.name : `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`}
+                              {child.opening?.name ?? child.savedName ?? `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`}
                             </span>
-                            {child.opening && child.lineCount > 1 && (
-                              <span className="block truncate text-xs text-stone-500">
-                                {child.lineCount} lines continue from here
-                              </span>
-                            )}
+                            {child.mine && <span className="block text-xs font-semibold text-emerald-700">Your line</span>}
                           </span>
                           {mine ? (
-                            <span className="shrink-0 rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                              {mine.games} game{mine.games === 1 ? '' : 's'} · {recordText(mine)}
-                            </span>
+                            <span className="shrink-0 rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700">{mine.games} game{mine.games === 1 ? '' : 's'} · {recordText(mine)}</span>
                           ) : (
                             <span className="shrink-0 text-xs text-stone-400">not in your games</span>
                           )}
@@ -223,9 +280,47 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
         </div>
       )}
 
-      <p className="text-xs text-stone-400">
-        Source: Lichess chess-openings list ({OPENING_LIBRARY.length} named lines), public domain (CC0).
-      </p>
+      <div className="rounded-xl border border-stone-200 bg-white p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-bold text-stone-900">My saved lines ({saved.length})</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={exportLines} disabled={saved.length === 0} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold disabled:opacity-40">
+              <Download className="h-3 w-3" /> Export
+            </button>
+            <button type="button" onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold">
+              <Upload className="h-3 w-3" /> Import
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void importLines(file);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
+        {saved.length === 0 ? (
+          <p className="text-sm text-stone-600">Play a line on the board, then press "Save this line". Saved lines stay in this browser. Use Export to keep a backup.</p>
+        ) : (
+          <ul className="divide-y divide-stone-200">
+            {saved.map((line) => (
+              <li key={line.id} className="flex items-center gap-3 py-2">
+                <button type="button" onClick={() => jumpTo(line.moves)} className="min-w-0 flex-1 text-left hover:text-amber-800">
+                  <span className="block truncate text-sm font-semibold text-stone-900">{line.name}</span>
+                  <span className="block truncate text-xs text-stone-500">{line.moves.map((m, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ${m}` : m)).join(' ')}</span>
+                </button>
+                <button type="button" onClick={() => deleteLine(line.id)} aria-label={`Delete ${line.name}`} className="text-stone-400 hover:text-rose-700">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 };

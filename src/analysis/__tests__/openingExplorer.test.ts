@@ -199,3 +199,37 @@ describe('per-position stats', () => {
     expect(byPath.get('e4 e5')).toBeUndefined();
   });
 });
+
+import { buildRepertoireTree, sanForMove } from '../openingExplorer';
+import { parseSavedLines } from '../../services/repertoireStore';
+
+describe('your saved lines', () => {
+  it('adds your saved line to the tree and marks its positions as yours', () => {
+    const tree = buildRepertoireTree([
+      { id: '1', name: 'My Dutch', moves: ['d4', 'f5'], createdAt: 0 },
+    ]);
+    const node = tree.children.get('d4')?.children.get('f5');
+    expect(node?.mine).toBe(true);
+    expect(node?.savedName).toBe('My Dutch');
+  });
+
+  it('makes a legal board move into SAN and rejects illegal ones', () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    expect(sanForMove(start, 'e2', 'e4')).toBe('e4');
+    expect(sanForMove(start, 'e2', 'e5')).toBeNull();
+  });
+
+  it('keeps only saved lines whose moves are legal', () => {
+    const kept = parseSavedLines([
+      { id: 'a', name: 'Good', moves: ['e4', 'e5'] },
+      { id: 'b', name: 'Bad', moves: ['e4', 'e4'] },
+      { name: '', moves: ['d4'] },
+      'nonsense',
+    ]);
+    expect(kept.map((l) => l.name)).toEqual(['Good', 'My line']);
+  });
+
+  it('returns nothing for data that is not a list', () => {
+    expect(parseSavedLines({ not: 'a list' })).toEqual([]);
+  });
+});
