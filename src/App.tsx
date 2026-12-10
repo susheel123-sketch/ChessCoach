@@ -41,6 +41,7 @@ import { GamesSection } from './components/GamesSection';
 import { GameReviewView } from './components/GameReviewView';
 import { InsightsView } from './components/InsightsView';
 import { PuzzleTrainerView } from './components/PuzzleTrainerView';
+import { ThemeTrainer } from './components/ThemeTrainer';
 import { PlayBotView, type BotStartPosition } from './components/PlayBotView';
 
 type TabId = 'games' | 'review' | 'insights' | 'practice' | 'bot';
@@ -80,6 +81,7 @@ export function App() {
     () => loadSavedGames()[0]?.id ?? null
   );
   const [practicePuzzleId, setPracticePuzzleId] = useState<string | null>(null);
+  const [practiceMode, setPracticeMode] = useState<'mistakes' | 'theme'>('mistakes');
   const [reviewMap, setReviewMap] = useState<ReviewMap>(() => loadReviewMap(loadSolvedPuzzleIds()));
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
@@ -451,6 +453,31 @@ export function App() {
         )}
 
         {activeTab === 'practice' && (
+          <div className="flex flex-col gap-4">
+            <div className="mx-auto inline-flex rounded-full border border-slate-300 bg-white p-1 text-sm dark:border-slate-600 dark:bg-slate-900">
+              {(
+                [
+                  ['mistakes', 'My mistakes'],
+                  ['theme', 'Train by theme'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPracticeMode(id)}
+                  className={`rounded-full px-4 py-1.5 font-medium transition ${
+                    practiceMode === id
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {practiceMode === 'theme' ? (
+              <ThemeTrainer boardTheme={boardTheme} />
+            ) : (
           <PuzzleTrainerView
             puzzles={insights.puzzles}
             reviewMap={reviewMap}
@@ -467,6 +494,8 @@ export function App() {
             onPlayFromPosition={handlePlayFromPosition}
             totalGamesFetched={games.length}
           />
+            )}
+          </div>
         )}
 
         {activeTab === 'bot' && (

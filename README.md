@@ -35,3 +35,12 @@ See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rule
 
 - Code: MIT (see [LICENSE](LICENSE)).
 - Third-party pieces, sounds, fonts and the Stockfish engine each have their own licence. See [CREDITS.md](CREDITS.md).
+
+## Train by theme puzzles (optional setup)
+
+The Practice tab has a **Train by theme** mode. It uses puzzles from the Lichess puzzle database (CC0). The database is too big to ship with the site, so the site owner builds a small file once:
+
+1. Download `lichess_db_puzzle.csv.zst` from https://database.lichess.org/#puzzles
+2. Decompress it (`zstd -d lichess_db_puzzle.csv.zst`, or 7-Zip on Windows)
+3. Run `node scripts/build-theme-puzzles.mjs path/to/lichess_db_puzzle.csv` (optional third argument: puzzles kept per theme, default 150)
+4. Rebuild and deploy. Until this is done, the mode shows a short "not loaded yet" message.
