@@ -255,3 +255,11 @@ describe('branch labels', () => {
     expect(shortVariationName('Sicilian Defense', null)).toBe('Sicilian Defense');
   });
 });
+
+describe('all variation names at a branch', () => {
+  it('lists every distinct line name that passes through a branch', () => {
+    const node = findTreeNode(['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'e3', 'Be7', 'cxd5']);
+    expect(node!.names.has("Queen's Gambit Declined: Exchange Variation")).toBe(true);
+    expect(findTreeNode(['d4', 'd5', 'c4'])!.names.size).toBeGreaterThan(50);
+  });
+});

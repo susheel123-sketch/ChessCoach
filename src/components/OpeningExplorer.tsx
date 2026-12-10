@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Download, RotateCcw, Save, Search, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Download, RotateCcw, Save, Search, Trash2, Upload } from 'lucide-react';
 import { Chess } from 'chess.js';
 import {
   buildRepertoireTree,
@@ -47,6 +47,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   const [saved, setSaved] = useState<SavedLine[]>(() => loadSavedLines());
   const [nameDraft, setNameDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [openVariations, setOpenVariations] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const updateSaved = (next: SavedLine[]) => {
@@ -59,7 +60,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     const found = findTreeNode(path, tree);
     if (found) return found;
     // A line you played on the board that isn't in the library or your saved lines yet.
-    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity };
+    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity, names: new Set<string>() };
   }, [path, tree]);
 
   const boardFen = useMemo(() => fenAfter(path), [path]);
@@ -261,6 +262,10 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
                   {nextMoves.map((child) => {
                     const mine = stats.byPath.get(child.key);
+                    const variations = [...child.names]
+                      .map((n) => shortVariationName(n, node.label))
+                      .sort((a, b) => a.localeCompare(b));
+                    const expanded = openVariations === child.key;
                     return (
                       <li key={child.key}>
                         <button type="button" onClick={() => setPath(child.path)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
@@ -281,6 +286,25 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                             <span className="shrink-0 text-xs text-stone-400">not in your games</span>
                           )}
                         </button>
+                        {variations.length > 1 && (
+                          <div className="px-3 pb-2">
+                            <button
+                              type="button"
+                              onClick={() => setOpenVariations(expanded ? null : child.key)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
+                            >
+                              <ChevronDown className={`h-3 w-3 transition ${expanded ? 'rotate-180' : ''}`} />
+                              {expanded ? 'Hide' : 'Show all'} {variations.length} variations
+                            </button>
+                            {expanded && (
+                              <ul className="mt-1 max-h-60 space-y-0.5 overflow-y-auto rounded-lg bg-stone-50 p-2 text-xs text-stone-700">
+                                {variations.map((name) => (
+                                  <li key={name}>{name}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
                       </li>
                     );
                   })}
