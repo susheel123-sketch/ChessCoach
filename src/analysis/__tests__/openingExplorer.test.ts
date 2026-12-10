@@ -264,3 +264,22 @@ describe('all variation names at a branch', () => {
     expect(findTreeNode(['d4', 'd5', 'c4'])!.lines.size).toBeGreaterThan(50);
   });
 });
+
+import { explainMove } from '../openingExplorer';
+
+describe('what a move does', () => {
+  const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  it('explains taking the centre and development', () => {
+    expect(explainMove(start, 'e4')).toContain('Takes the centre');
+    expect(explainMove(start, 'Nf3')).toContain('Develops a knight from its starting square');
+  });
+  it('explains captures and castling', () => {
+    const after = 'rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3';
+    expect(explainMove(after, 'exd5').some((t) => t.startsWith('Captures a pawn'))).toBe(true);
+    const castle = 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    expect(explainMove(castle, 'O-O').some((t) => t.startsWith('Castles kingside'))).toBe(true);
+  });
+  it('returns nothing for an illegal move', () => {
+    expect(explainMove(start, 'e5')).toEqual([]);
+  });
+});

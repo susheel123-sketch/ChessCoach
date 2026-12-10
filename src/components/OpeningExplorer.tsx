@@ -7,6 +7,7 @@ import {
   searchLibrary,
   sanForMove,
   shortVariationName,
+  explainMove,
   type ExplorerStats,
   type LibraryOpening,
   type SavedLine,
@@ -64,6 +65,10 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   }, [path, tree]);
 
   const boardFen = useMemo(() => fenAfter(path), [path]);
+  const lastMoveWhy = useMemo(
+    () => (path.length > 0 ? explainMove(fenAfter(path.slice(0, -1)), path[path.length - 1]) : []),
+    [path]
+  );
   const yours = stats.byPath.get(node.key);
   const matchingSaved = saved.find((line) => line.moves.join(' ') === node.key);
 
@@ -197,6 +202,11 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 </button>
               ))}
             </div>
+            {lastMoveWhy.length > 0 && (
+              <p className="text-sm text-stone-700">
+                <strong>{moveLabel(path.length - 1, path[path.length - 1])}:</strong> {lastMoveWhy.join('. ')}.
+              </p>
+            )}
 
             <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
               {node.opening ? (
@@ -262,6 +272,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
                   {nextMoves.map((child) => {
                     const mine = stats.byPath.get(child.key);
+                    const hint = explainMove(boardFen, child.san)[0];
                     const variations = [...child.lines.values()].sort((a, b) =>
                       shortVariationName(a.name, node.label).localeCompare(shortVariationName(b.name, node.label))
                     );
@@ -278,6 +289,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                                   ? shortVariationName(child.label, node.label)
                                   : `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`)}
                             </span>
+                            {hint && <span className="block text-xs text-stone-500">{hint}</span>}
                             {child.mine && <span className="block text-xs font-semibold text-emerald-700">Your line</span>}
                           </span>
                           {mine ? (
