@@ -23,6 +23,7 @@ import { buildLineSteps, applyUci, puzzlePlan, type LineSteps } from '../analysi
 import { isDue, isLearned, getDailySet, markDailyDone, type ReviewMap } from '../storage/puzzleReview';
 import { judgeUserMove } from '../analysis/puzzleJudge';
 import { getSharedEngine } from '../engine/stockfishEngine';
+import { ExploreBoard } from './ExploreBoard';
 import { uciToMoveObj } from '../analysis/chessHelpers';
 import { playChessSound, soundKindFromSan } from '../utils/soundEffects';
 import type { BoardThemeId } from './boardThemes';
@@ -78,6 +79,8 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   const [todayOnly, setTodayOnly] = useState(false);
   // After solving, you can keep playing from the final position; the engine answers.
   const [playOn, setPlayOn] = useState(false);
+  // Free exploration board, opened from the current puzzle position.
+  const [exploreFen, setExploreFen] = useState<string | null>(null);
   const [dailyVersion, setDailyVersion] = useState(0);
 
   // Sync if caller passes a new initialPuzzleId
@@ -132,6 +135,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     setReplyUci(null);
     setMissed(false);
     setPlayOn(false);
+    setExploreFen(null);
   };
 
   // Plays the opponent's replies and completes the puzzle when the whole line is found.
@@ -501,7 +505,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
               <ChessBoard
                 fen={boardFen}
                 orientation={currentPuzzle.userColor}
-                interactive={status === 'playing' || status === 'wrong'}
+                interactive={status === 'playing' || status === 'wrong' || (playOn && (status === 'solved' || status === 'revealed'))}
                 onUserMove={handleUserMove}
                 lastMove={
                   status === 'playing' || status === 'wrong'
@@ -697,6 +701,13 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setExploreFen(activeFen)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
+                  >
+                    Explore this position
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onOpenGame(currentPuzzle.gameId)}
                     className="text-xs font-semibold text-stone-500 hover:text-stone-900 hover:underline"
                   >
@@ -705,6 +716,10 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {exploreFen && (
+              <ExploreBoard startFen={exploreFen} theme={boardTheme} onClose={() => setExploreFen(null)} />
+            )}
 
             {/* Puzzle Navigation */}
             <div className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs">
