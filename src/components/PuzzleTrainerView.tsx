@@ -43,6 +43,7 @@ interface PuzzleTrainerViewProps {
   onOpenGame: (gameId: string) => void;
   onPlayFromPosition: (fen: string, userColor: Color, label: string) => void;
   totalGamesFetched: number;
+  analyzedCount: number;
 }
 
 export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
@@ -57,6 +58,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
   onOpenGame,
   onPlayFromPosition,
   totalGamesFetched,
+  analyzedCount,
 }) => {
   const [severityFilter, setSeverityFilter] = useState<'all' | MistakeSeverity>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | MistakeCategory>('all');
@@ -104,11 +106,12 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
       if (severityFilter !== 'all' && p.severity !== severityFilter) return false;
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (phaseFilter !== 'all' && p.phase !== phaseFilter) return false;
-      if (dueOnly && !isDue(reviewMap[p.id])) return false;
+      // Keep the puzzle on screen after solving it, even though it is no longer due.
+      if (dueOnly && !isDue(reviewMap[p.id]) && p.id !== selectedId) return false;
       if (todayOnly && !daily.ids.includes(p.id)) return false;
       return true;
     });
-  }, [puzzles, severityFilter, categoryFilter, phaseFilter, dueOnly, reviewMap, todayOnly, daily]);
+  }, [puzzles, severityFilter, categoryFilter, phaseFilter, dueOnly, reviewMap, todayOnly, daily, selectedId]);
 
   const currentIndex = useMemo(() => {
     if (filteredPuzzles.length === 0) return -1;
@@ -364,6 +367,22 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
     resetPuzzleState(filteredPuzzles[nextIdx].id);
   };
 
+  // "Next Puzzle": skip puzzles you've already solved and prefer a different game.
+  const goNextUnsolved = () => {
+    const n = filteredPuzzles.length;
+    if (n === 0) return;
+    const curGame = currentPuzzle?.gameId;
+    const candidates: number[] = [];
+    for (let step = 1; step < n; step++) candidates.push((currentIndex + step + n) % n);
+    const unsolved = candidates.filter((i) => isDue(reviewMap[filteredPuzzles[i].id]));
+    const pick =
+      unsolved.find((i) => filteredPuzzles[i].gameId !== curGame) ??
+      unsolved[0] ??
+      candidates.find((i) => filteredPuzzles[i].gameId !== curGame) ??
+      candidates[0];
+    if (pick !== undefined) resetPuzzleState(filteredPuzzles[pick].id);
+  };
+
   const arrows: BoardArrow[] = [];
   const highlightSquares: Record<string, string> = {};
   const badge: BoardBadge | null = null;
@@ -378,6 +397,24 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {analyzedCount < totalGamesFetched && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <p className="text-xs text-amber-900">
+            Only <strong>{analyzedCount}</strong> of your {totalGamesFetched} games have been analyzed.
+            Puzzles are only made from analyzed games, so analyze more to get puzzles from your other games.
+          </p>
+          <button
+            type="button"
+            onClick={onAnalyzeAll}
+            disabled={isAnalyzing}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+          >
+            <Cpu className="h-4 w-4" />
+            {isAnalyzing ? 'Analyzing games...' : 'Analyze all games'}
+          </button>
+        </div>
+      )}
+
       {/* Today's practice */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
         <div>
@@ -738,7 +775,7 @@ export const PuzzleTrainerView: React.FC<PuzzleTrainerViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => goRelative(1)}
+                onClick={goNextUnsolved}
                 className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
               >
                 Next Puzzle

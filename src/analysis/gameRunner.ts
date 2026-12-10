@@ -376,9 +376,26 @@ export function buildCrossGameInsights(
 
   const byCategory = Object.values(catMap).sort((a, b) => b.count - a.count);
 
-  // Sort puzzles: blunders first, then mistakes, then inaccuracies
+  // Sort puzzles: blunders first, then mistakes, then inaccuracies.
+  // Within each severity, take turns between games (1st from each game, then
+  // 2nd from each game, ...) so "Next" doesn't walk through one game at a time.
   const sevWeight = { blunder: 0, mistake: 1, inaccuracy: 2 };
-  puzzles.sort((a, b) => sevWeight[a.severity] - sevWeight[b.severity]);
+  const gameOrder = new Map<string, number>();
+  const rankInGame = new Map<string, number>();
+  const seenPerGameSeverity = new Map<string, number>();
+  for (const p of puzzles) {
+    if (!gameOrder.has(p.gameId)) gameOrder.set(p.gameId, gameOrder.size);
+    const key = `${p.gameId}|${p.severity}`;
+    const n = seenPerGameSeverity.get(key) ?? 0;
+    seenPerGameSeverity.set(key, n + 1);
+    rankInGame.set(p.id, n);
+  }
+  puzzles.sort(
+    (a, b) =>
+      sevWeight[a.severity] - sevWeight[b.severity] ||
+      (rankInGame.get(a.id) ?? 0) - (rankInGame.get(b.id) ?? 0) ||
+      (gameOrder.get(a.gameId) ?? 0) - (gameOrder.get(b.gameId) ?? 0)
+  );
 
   return {
     analyzedCount,

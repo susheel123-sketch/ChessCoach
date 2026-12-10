@@ -256,4 +256,46 @@ describe('buildCrossGameInsights', () => {
     expect(insights.puzzles).toHaveLength(1);
     expect(insights.puzzles[0].bestMoveSan).toBe('h3');
   });
+
+  it('mixes puzzles from different games instead of grouping them by game', () => {
+    const [g1, g2] = SAMPLE_GAMES;
+    const blunder = (ply: number) => ({
+      ply,
+      moveNumber: Math.ceil(ply / 2),
+      color: 'w' as const,
+      isUserMove: true,
+      san: 'h3',
+      uci: 'h2h3',
+      from: 'h2',
+      to: 'h3',
+      fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      fenAfter: 'rnbqkbnr/pppppppp/8/8/8/7P/PPPPPPP1/RNBQKBNR b KQkq - 0 1',
+      evalBefore: { cp: 30, mate: null },
+      evalAfter: { cp: -320, mate: null },
+      bestMoveUci: 'e2e4',
+      bestMoveSan: 'e4',
+      bestPvUci: ['e2e4'],
+      opponentReplyUci: null,
+      opponentPvUci: [],
+      cpLoss: 350,
+      winLoss: 30,
+      severity: 'blunder' as const,
+      phase: 'middlegame' as const,
+      category: 'hanging_piece' as const,
+      reason: 'Test blunder.',
+    });
+    const analysis = (gameId: string): AnalyzedGame => ({
+      gameId,
+      analyzedAt: 0,
+      depth: 11,
+      accuracy: 50,
+      counts: { inaccuracy: 0, mistake: 0, blunder: 3 },
+      moves: [blunder(11), blunder(21), blunder(31)],
+    });
+    const insights = buildCrossGameInsights([g1, g2], {
+      [g1.id]: analysis(g1.id),
+      [g2.id]: analysis(g2.id),
+    });
+    expect(insights.puzzles.map((p) => p.gameId)).toEqual([g1.id, g2.id, g1.id, g2.id, g1.id, g2.id]);
+  });
 });

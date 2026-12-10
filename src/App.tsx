@@ -493,6 +493,7 @@ export function App() {
             }}
             onPlayFromPosition={handlePlayFromPosition}
             totalGamesFetched={games.length}
+            analyzedCount={insights.analyzedCount}
           />
             )}
           </div>
