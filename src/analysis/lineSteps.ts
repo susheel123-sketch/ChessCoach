@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { explainMove } from './openingExplorer';
+import { explainMove } from './moveReasons';
 
 export interface LineSteps {
   /** fens[0] is the start; fens[i] is the position after i moves. */

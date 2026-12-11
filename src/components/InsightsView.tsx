@@ -1,7 +1,7 @@
 import React from 'react';
 import { BookOpen, Cpu, Layers, Target, TrendingDown } from 'lucide-react';
 import type { CrossGameInsights } from '../analysis/gameRunner';
-import type { BeatMeItem, ExplorerStats } from '../analysis/openingExplorer';
+import type { BeatMeItem, ExplorerStats } from '../analysis/openingStats';
 import { OpeningExplorer } from './OpeningExplorer';
 import { BeatMeReport } from './BeatMeReport';
 

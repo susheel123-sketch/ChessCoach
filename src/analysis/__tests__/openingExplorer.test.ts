@@ -3,7 +3,11 @@ import {
   OPENING_LIBRARY,
   buildBeatMeReport,
   buildExplorerStats,
+  buildLibraryHits,
   buildOpeningTree,
+  openingAtPosition,
+  positionKeysAfterMoves,
+  resolveTreeNode,
   shortVariationName,
   findTreeNode,
   OPENING_TREE,
@@ -62,7 +66,7 @@ describe('opening library', () => {
 describe('explorer stats', () => {
   it('counts each game against every opening line it went through', () => {
     const games = [game('g1', 'win'), game('g2', 'loss')];
-    const { played, deepestByGame } = buildExplorerStats(games);
+    const { played, deepestByGame } = buildLibraryHits(games);
     const e4 = played.get('e4');
     expect(e4?.games).toBe(2);
     expect(e4?.wins).toBe(1);
@@ -184,8 +188,8 @@ describe('opening tree', () => {
 
   it('builds a tree from any list of lines', () => {
     const tree = buildOpeningTree([
-      { eco: 'X', name: 'A', moves: ['e4', 'e5'] },
-      { eco: 'X', name: 'B', moves: ['e4', 'c5'] },
+      { eco: 'X', name: 'A', moves: ['e4', 'e5'], position: 'a' },
+      { eco: 'X', name: 'B', moves: ['e4', 'c5'], position: 'b' },
     ]);
     expect(tree.children.get('e4')?.lineCount).toBe(2);
     expect(tree.children.get('e4')?.children.get('c5')?.opening?.name).toBe('B');
@@ -194,10 +198,49 @@ describe('opening tree', () => {
 
 describe('per-position stats', () => {
   it('counts your games at every move along the path', () => {
-    const { byPath } = buildExplorerStats([game('g1', 'win')]);
-    expect(byPath.get('e4')?.games).toBe(1);
-    expect(byPath.get('e4 c5')?.wins).toBe(1);
-    expect(byPath.get('e4 e5')).toBeUndefined();
+    const { byPosition } = buildExplorerStats([game('g1', 'win')]);
+    const at = (moves: string) => byPosition.get(positionKeysAfterMoves(moves.split(' ')).at(-1)!);
+    expect(at('e4')?.games).toBe(1);
+    expect(at('e4 c5')?.wins).toBe(1);
+    expect(at('e4 e5')).toBeUndefined();
+  });
+
+  it('counts games that reach the same position by different move orders together', () => {
+    const viaD4 = game('a', 'win', '1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 *');
+    const viaC4 = game('b', 'loss', '1. c4 e6 2. Nc3 Nf6 3. d4 Bb4 *');
+    const { byPosition } = buildExplorerStats([viaD4, viaC4]);
+    const nimzo = byPosition.get(positionKeysAfterMoves(['d4', 'Nf6', 'c4', 'e6', 'Nc3', 'Bb4']).at(-1)!);
+    expect(nimzo).toEqual({ games: 2, wins: 1, draws: 0, losses: 1 });
+  });
+});
+
+describe('transpositions', () => {
+  const C4_ORDER = ['c4', 'e6', 'Nc3', 'Nf6', 'd4', 'Bb4'];
+
+  it('names a position reached by a different move order', () => {
+    const key = positionKeysAfterMoves(C4_ORDER).at(-1)!;
+    expect(openingAtPosition(key)?.name).toBe('Nimzo-Indian Defense');
+    expect(openingsOnPath(C4_ORDER).at(-1)?.name).toBe('Nimzo-Indian Defense');
+  });
+
+  it('lands on the tree node of the transposed line and keeps its continuations', () => {
+    const { node, transposed } = resolveTreeNode(C4_ORDER);
+    expect(transposed).toBe(true);
+    expect(node?.opening?.name).toBe('Nimzo-Indian Defense');
+    expect(node?.children.size).toBeGreaterThan(3);
+    // Going one move deeper keeps following the Nimzo branch.
+    const deeper = resolveTreeNode([...C4_ORDER, 'e3']);
+    expect(deeper.node?.key).toBe('d4 Nf6 c4 e6 Nc3 Bb4 e3');
+  });
+
+  it('is not marked as transposed when the moves are the tree\'s own', () => {
+    const { node, transposed } = resolveTreeNode(['e4', 'c5']);
+    expect(transposed).toBe(false);
+    expect(node?.opening?.name).toBe('Sicilian Defense');
+  });
+
+  it('returns null for moves that never reach a known position', () => {
+    expect(resolveTreeNode(['a4', 'h5', 'Ra3', 'Rh6', 'Rg3']).node).toBeNull();
   });
 });
 

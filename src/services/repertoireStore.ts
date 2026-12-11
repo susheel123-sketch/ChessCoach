@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { SavedLine } from '../analysis/openingExplorer';
+import type { SavedLine } from '../analysis/openingStats';
 
 const STORAGE_KEY = 'chesscoach.repertoire.v1';
 

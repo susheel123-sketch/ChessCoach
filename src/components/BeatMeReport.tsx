@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChessBoard } from './ChessBoard';
-import type { BeatMeItem } from '../analysis/openingExplorer';
+import type { BeatMeItem } from '../analysis/openingStats';
 
 interface BeatMeReportProps {
   items: BeatMeItem[];

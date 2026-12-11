@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { Color } from 'chess.js';
 import { analyzeGame, buildCrossGameInsights } from './analysis/gameRunner';
-import { buildBeatMeReport, buildExplorerStats } from './analysis/openingExplorer';
+import { buildBeatMeReport, buildExplorerStats } from './analysis/openingStats';
 import { getSharedEngine } from './engine/stockfishEngine';
 import { fetchPlayerGames } from './services/gameFetcher';
 import { SAMPLE_GAMES, SAMPLE_USERNAME } from './data/sampleGames';

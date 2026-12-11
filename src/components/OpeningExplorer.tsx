@@ -3,13 +3,17 @@ import { ChevronDown, ChevronLeft, Download, RotateCcw, Save, Search, Trash2, Up
 import { Chess } from 'chess.js';
 import {
   buildRepertoireTree,
-  findTreeNode,
+  makeNode,
+  openingAtPosition,
+  positionKey,
+  resolveTreeNode,
   searchLibrary,
   sanForMove,
   shortVariationName,
   explainMove,
   type ExplorerStats,
   type LibraryOpening,
+  type PathStats,
   type SavedLine,
   type TreeNode,
 } from '../analysis/openingExplorer';
@@ -57,31 +61,49 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   };
 
   const tree = useMemo(() => buildRepertoireTree(saved), [saved]);
-  const node: TreeNode = useMemo(() => {
-    const found = findTreeNode(path, tree);
-    if (found) return found;
+  const { node, transposed } = useMemo((): { node: TreeNode; transposed: boolean } => {
+    const resolved = resolveTreeNode(path, tree);
     // A line you played on the board that isn't in the library or your saved lines yet.
-    return { san: '', path, key: path.join(' '), children: new Map(), opening: null, lineCount: 0, mine: false, savedName: null, label: null, labelDepth: Infinity, lines: new Map() };
+    return { node: resolved.node ?? makeNode('', path), transposed: resolved.transposed };
   }, [path, tree]);
 
   const boardFen = useMemo(() => fenAfter(path), [path]);
+  const boardKey = positionKey(boardFen);
+  // The tree node may sit on another move order. Its name always applies; for the
+  // info card, a named position reached by a different route is named too.
+  const namedHere = node.opening ?? (path.length > 0 ? openingAtPosition(boardKey) : null);
   const lastMoveWhy = useMemo(
     () => (path.length > 0 ? explainMove(fenAfter(path.slice(0, -1)), path[path.length - 1]) : []),
     [path]
   );
-  const yours = stats.byPath.get(node.key);
+  const yours = stats.byPosition.get(boardKey);
   const matchingSaved = saved.find((line) => line.moves.join(' ') === node.key);
+
+  /** Your record after each next move, keyed by the move. Counted by position, so transpositions are included. */
+  const childStats = useMemo(() => {
+    const out = new Map<string, PathStats | undefined>();
+    for (const child of node.children.values()) {
+      const chess = new Chess(boardFen);
+      try {
+        chess.move(child.san);
+        out.set(child.san, stats.byPosition.get(positionKey(chess.fen())));
+      } catch {
+        out.set(child.san, undefined);
+      }
+    }
+    return out;
+  }, [node, boardFen, stats]);
 
   const nextMoves = useMemo(
     () =>
       [...node.children.values()].sort((a, b) => {
-        const ga = stats.byPath.get(a.key)?.games ?? 0;
-        const gb = stats.byPath.get(b.key)?.games ?? 0;
+        const ga = childStats.get(a.san)?.games ?? 0;
+        const gb = childStats.get(b.san)?.games ?? 0;
         if (gb !== ga) return gb - ga;
         if (b.lineCount !== a.lineCount) return b.lineCount - a.lineCount;
         return a.san.localeCompare(b.san);
       }),
-    [node, stats]
+    [node, childStats]
   );
 
   const searching = query.trim().length > 0;
@@ -106,7 +128,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
       setNotice(`Already saved as "${matchingSaved.name}".`);
       return;
     }
-    const name = nameDraft.trim() || node.opening?.name || node.savedName || 'My line';
+    const name = nameDraft.trim() || namedHere?.name || node.savedName || 'My line';
     updateSaved([...saved, { id: newId(), name: name.slice(0, 80), moves: path, createdAt: Date.now() }]);
     setNameDraft('');
     setNotice(`Saved as "${name.slice(0, 80)}".`);
@@ -209,10 +231,16 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
             )}
 
             <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-              {node.opening ? (
+              {namedHere ? (
                 <>
-                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{node.opening.eco}</p>
-                  <p className="text-base font-bold text-stone-900">{node.opening.name}</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-amber-800">{namedHere.eco}</p>
+                  <p className="text-base font-bold text-stone-900">{namedHere.name}</p>
+                  {namedHere.moves.join(' ') !== path.join(' ') && (
+                    <p className="mt-1 text-xs text-stone-600">
+                      Same position by a different move order. The usual order is{' '}
+                      <span className="font-mono">{namedHere.moves.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${m}` : m)).join(' ')}</span>.
+                    </p>
+                  )}
                 </>
               ) : node.savedName ? (
                 <p className="text-base font-bold text-stone-900">{node.savedName}</p>
@@ -220,7 +248,9 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 <>
                   <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Inside</p>
                   <p className="text-base font-bold text-stone-900">{node.label}</p>
-                  <p className="mt-1 text-xs text-stone-500">No line ends exactly here. Pick a move below to go deeper.</p>
+                  <p className="mt-1 text-xs text-stone-500">
+                    No line ends exactly here{transposed ? ' (reached by a different move order)' : ''}. Pick a move below to go deeper.
+                  </p>
                 </>
               ) : (
                 <p className="text-sm font-semibold text-stone-700">
@@ -252,7 +282,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                     <input
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
-                      placeholder={node.opening?.name ?? 'Name this line (optional)'}
+                      placeholder={namedHere?.name ?? 'Name this line (optional)'}
                       className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm"
                     />
                     <button type="button" onClick={saveCurrentLine} className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-800">
@@ -271,7 +301,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 <p className="mb-1 text-xs font-bold uppercase tracking-wide text-stone-500">Next moves</p>
                 <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
                   {nextMoves.map((child) => {
-                    const mine = stats.byPath.get(child.key);
+                    const mine = childStats.get(child.san);
                     const hint = explainMove(boardFen, child.san)[0];
                     const variations = [...child.lines.values()].sort((a, b) =>
                       shortVariationName(a.name, node.label).localeCompare(shortVariationName(b.name, node.label))
@@ -279,7 +309,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                     const expanded = openVariations === child.key;
                     return (
                       <li key={child.key}>
-                        <button type="button" onClick={() => setPath(child.path)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
+                        <button type="button" onClick={() => setPath([...path, child.san])} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
                           <span className="w-16 shrink-0 font-mono text-sm font-bold text-stone-900">{moveLabel(path.length, child.san)}</span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm text-stone-800">
@@ -313,15 +343,14 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                             {expanded && (
                               <ul className="mt-1 max-h-72 divide-y divide-stone-200 overflow-y-auto rounded-lg bg-stone-50 text-xs">
                                 {variations.map((line) => {
-                                  const continuation = line.moves
-                                    .slice(child.path.length)
-                                    .map((san, i) => moveLabel(child.path.length + i, san))
-                                    .join(' ');
+                                  // Continue from your own moves, even if the tree's line used another order.
+                                  const rest = line.moves.slice(child.path.length);
+                                  const continuation = rest.map((san, i) => moveLabel(path.length + 1 + i, san)).join(' ');
                                   return (
                                     <li key={line.moves.join(' ')}>
                                       <button
                                         type="button"
-                                        onClick={() => setPath(line.moves)}
+                                        onClick={() => setPath([...path, child.san, ...rest])}
                                         className="block w-full px-2 py-1.5 text-left hover:bg-amber-50"
                                       >
                                         <span className="block font-semibold text-stone-800">
