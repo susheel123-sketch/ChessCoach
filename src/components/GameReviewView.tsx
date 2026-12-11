@@ -831,7 +831,7 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
             onPlayLine={exploreEnabled ? handlePlayLine : undefined}
           />
 
-          <IdeasPanel fen={currentFen} />
+          <IdeasPanel fen={currentFen} userColor={game.userColor} lines={liveAnalysis?.lines} />
 
           {/* Coach / Explore Feedback Card */}
           <div
