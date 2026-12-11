@@ -287,7 +287,9 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                                 child.savedName ??
                                 (child.label
                                   ? shortVariationName(child.label, node.label)
-                                  : `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`)}
+                                  : child.lineCount > 0
+                                  ? `${child.lineCount} named line${child.lineCount === 1 ? '' : 's'}`
+                                  : 'Your own moves')}
                             </span>
                             {hint && <span className="block text-xs text-stone-500">{hint}</span>}
                             {child.mine && <span className="block text-xs font-semibold text-emerald-700">Your line</span>}
