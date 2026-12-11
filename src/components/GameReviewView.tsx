@@ -38,6 +38,7 @@ import { BoardThemePicker } from './BoardThemePicker';
 import { ChessBoard, type BoardArrow, type BoardBadge } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { EngineLinesPanel } from './EngineLinesPanel';
+import { IdeasPanel } from './IdeasPanel';
 import { useLiveAnalysis } from '../engine/useLiveAnalysis';
 import { labelVariationMoves } from '../analysis/moveQuality';
 import { CategoryBadge, NOTABLE_QUALITIES, QUALITY_ORDER, QUALITY_STYLES, SEVERITY_STYLES, SeverityBadge } from './SeverityBadge';
@@ -829,6 +830,8 @@ const GameReviewBody: React.FC<GameReviewViewProps> = ({
             paused={isAnalyzing}
             onPlayLine={exploreEnabled ? handlePlayLine : undefined}
           />
+
+          <IdeasPanel fen={currentFen} />
 
           {/* Coach / Explore Feedback Card */}
           <div
