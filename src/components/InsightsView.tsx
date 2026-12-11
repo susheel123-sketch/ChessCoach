@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BookOpen, Cpu, Layers, Target, TrendingDown } from 'lucide-react';
 import type { CrossGameInsights } from '../analysis/gameRunner';
 import type { BeatMeItem, ExplorerStats } from '../analysis/openingStats';
-import { OpeningExplorer } from './OpeningExplorer';
 import { BeatMeReport } from './BeatMeReport';
+
+// The explorer carries the full opening list (about 3,900 lines), so it loads
+// in its own file, only when this tab is opened.
+const OpeningExplorer = lazy(() => import('./OpeningExplorer').then((m) => ({ default: m.OpeningExplorer })));
 
 interface InsightsViewProps {
   insights: CrossGameInsights;
@@ -388,7 +391,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         <p className="mb-4 text-xs text-stone-500">
           Every named opening from the Lichess opening list (CC0). Openings you've played are marked.
         </p>
-        <OpeningExplorer stats={explorer} />
+        <Suspense fallback={<p className="text-sm text-stone-500">Loading the opening list…</p>}>
+          <OpeningExplorer stats={explorer} />
+        </Suspense>
       </section>
     </div>
   );
