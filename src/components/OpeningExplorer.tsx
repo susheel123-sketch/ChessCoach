@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, Download, RotateCcw, Save, Search, Trash2, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Download, FlipVertical2, RotateCcw, Save, Search, Trash2, Upload } from 'lucide-react';
 import { Chess } from 'chess.js';
 import {
   buildRepertoireTree,
@@ -28,6 +28,22 @@ function fenAfter(moves: string[]): string {
   return chess.fen();
 }
 
+/** Board position after the moves, and the last move's squares for highlighting. */
+function replay(moves: string[]): { fen: string; lastMove: { from: string; to: string } | null } {
+  const chess = new Chess();
+  let lastMove: { from: string; to: string } | null = null;
+  for (const san of moves) {
+    const m = chess.move(san);
+    lastMove = { from: m.from, to: m.to };
+  }
+  return { fen: chess.fen(), lastMove };
+}
+
+/** True when `prefix` is the start of `line` (or all of it). */
+function startsWith(line: string[], prefix: string[]): boolean {
+  return prefix.length <= line.length && prefix.every((m, i) => line[i] === m);
+}
+
 /** "1. e4" for white's move, "1... e5" for black's. plyIndex = moves before it. */
 function moveLabel(plyIndex: number, san: string): string {
   const moveNo = Math.floor(plyIndex / 2) + 1;
@@ -52,7 +68,12 @@ interface OpeningExplorerProps {
 }
 
 export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
-  const [path, setPath] = useState<string[]>([]);
+  // `line` is the longest line you've walked; `ply` is how far along it you are.
+  // Going back keeps the moves ahead, so you can step forward again.
+  const [line, setLine] = useState<string[]>([]);
+  const [ply, setPly] = useState(0);
+  const path = useMemo(() => line.slice(0, ply), [line, ply]);
+  const [orientation, setOrientation] = useState<'w' | 'b'>('w');
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState<SavedLine[]>(() => loadSavedLines());
   const [nameDraft, setNameDraft] = useState('');
@@ -61,6 +82,34 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   const [searchShown, setSearchShown] = useState(SEARCH_PAGE);
   const [playedOnly, setPlayedOnly] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  const setPath = useCallback(
+    (moves: string[]) => {
+      setOpenVariations(null);
+      if (!startsWith(line, moves)) setLine(moves);
+      setPly(moves.length);
+    },
+    [line]
+  );
+  const goBack = useCallback(() => setPly((p) => Math.max(0, p - 1)), []);
+  const goForward = useCallback(() => setPly((p) => Math.min(line.length, p + 1)), [line.length]);
+
+  // Arrow keys step through the line, unless you are typing somewhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'ArrowLeft') goBack();
+      else if (e.key === 'ArrowRight') goForward();
+      else if (e.key === 'Home') setPly(0);
+      else if (e.key === 'End') setPly(line.length);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [goBack, goForward, line.length]);
 
   const updateSaved = (next: SavedLine[]) => {
     setSaved(next);
@@ -74,7 +123,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     return { node: resolved.node ?? makeNode('', path), transposed: resolved.transposed };
   }, [path, tree]);
 
-  const boardFen = useMemo(() => fenAfter(path), [path]);
+  const { fen: boardFen, lastMove } = useMemo(() => replay(path), [path]);
   const boardKey = positionKey(boardFen);
   // The tree node may sit on another move order. Its name always applies; for the
   // info card, a named position reached by a different route is named too.
@@ -270,24 +319,51 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
         <div className="grid gap-4 md:grid-cols-[minmax(0,320px)_1fr]">
           <div>
             <div className="mx-auto w-full max-w-[320px]">
-              <ChessBoard fen={boardFen} interactive onUserMove={onBoardMove} />
+              <ChessBoard fen={boardFen} orientation={orientation} lastMove={lastMove} interactive onUserMove={onBoardMove} />
             </div>
-            <p className="mt-1 text-center text-xs text-stone-500">Drag or click a piece to play a move.</p>
+            <p className="mt-1 text-center text-xs text-stone-500">Drag or click a piece to play a move. Arrow keys step back and forward.</p>
             <div className="mt-2 flex items-center justify-between gap-2">
-              <button type="button" onClick={() => setPath(path.slice(0, -1))} disabled={path.length === 0} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
-                <ChevronLeft className="h-3 w-3" /> Undo
-              </button>
-              <button type="button" onClick={() => setPath([])} disabled={path.length === 0} className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
-                <RotateCcw className="h-3 w-3" /> Start over
-              </button>
+              <div className="flex gap-1">
+                <button type="button" onClick={goBack} disabled={ply === 0} aria-label="Back one move" className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                  <ChevronLeft className="h-3 w-3" /> Back
+                </button>
+                <button type="button" onClick={goForward} disabled={ply >= line.length} aria-label="Forward one move" className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40">
+                  Forward <ChevronRight className="h-3 w-3" />
+                </button>
+              </div>
+              <div className="flex gap-1">
+                <button type="button" onClick={() => setOrientation(orientation === 'w' ? 'b' : 'w')} aria-label="Flip board" className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold">
+                  <FlipVertical2 className="h-3 w-3" /> Flip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLine([]);
+                    setPly(0);
+                    setOpenVariations(null);
+                  }}
+                  disabled={line.length === 0}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3 w-3" /> Clear
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap gap-1 text-xs">
-              <button type="button" onClick={() => setPath([])} className="rounded-md bg-stone-100 px-2 py-1 font-semibold text-stone-700 hover:bg-stone-200">Start</button>
-              {path.map((san, i) => (
-                <button key={i} type="button" onClick={() => setPath(path.slice(0, i + 1))} className="rounded-md bg-stone-100 px-2 py-1 font-mono text-stone-700 hover:bg-stone-200">
+              <button type="button" onClick={() => setPly(0)} className={`rounded-md px-2 py-1 font-semibold hover:bg-stone-200 ${ply === 0 ? 'bg-amber-100 text-amber-900' : 'bg-stone-100 text-stone-700'}`}>Start</button>
+              {line.map((san, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setPly(i + 1)}
+                  aria-current={i + 1 === ply ? 'step' : undefined}
+                  className={`rounded-md px-2 py-1 font-mono hover:bg-stone-200 ${
+                    i + 1 === ply ? 'bg-amber-100 font-bold text-amber-900' : i < ply ? 'bg-stone-100 text-stone-700' : 'bg-white text-stone-400 ring-1 ring-stone-200'
+                  }`}
+                >
                   {moveLabel(i, san)}
                 </button>
               ))}
