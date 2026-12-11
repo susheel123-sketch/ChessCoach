@@ -198,15 +198,116 @@ export function resolveTreeNode(moves: string[], root: TreeNode = OPENING_TREE):
 
 // ---- Search ----
 
-/** Case-insensitive search by name, ECO code, or a move sequence. */
+/** Short names people type for common openings. */
+const ALIASES: Record<string, string> = {
+  qgd: "queen's gambit declined",
+  qga: "queen's gambit accepted",
+  qg: "queen's gambit",
+  kid: "king's indian defense",
+  kia: "king's indian attack",
+  kga: "king's gambit accepted",
+  spanish: 'ruy lopez',
+  ruy: 'ruy lopez',
+  nimzo: 'nimzo-indian',
+  bogo: 'bogo-indian',
+  caro: 'caro-kann',
+  grunfeld: 'grunfeld',
+};
+
+/** Lowercase, no accents, apostrophes dropped, other punctuation turned into spaces. */
+export function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const SAN_PATTERN = /^(O-O(-O)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](x[a-h])?[1-8](=?[QRBN])?)[+#!?]*$/;
+
+/**
+ * Turns typed moves like "1.e4 c5 2.nf3" or "0-0" into SAN tokens.
+ * Returns null if any token doesn't look like a move.
+ */
+export function parseMoveQuery(query: string): string[] | null {
+  const tokens = query
+    .replace(/\d+\.(\.\.)?/g, ' ')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+  const out: string[] = [];
+  for (const raw of tokens) {
+    let t = raw.replace(/0/g, 'O').replace(/o/g, 'O');
+    if (!/^O-O/.test(t)) t = raw;
+    // A lowercase piece letter: "nf3" -> "Nf3", "bc4" -> "Bc4". "b4" and "bxc5" stay pawn moves.
+    if (/^[kqrn]/.test(t) || (/^b[a-h1-8]?x?[a-h][1-8]/.test(t) && !/^b(x[a-h])?[1-8]/.test(t))) {
+      t = t[0].toUpperCase() + t.slice(1);
+    }
+    t = t.replace(/[+#!?]+$/, '');
+    if (!SAN_PATTERN.test(t)) return null;
+    out.push(t);
+  }
+  return out;
+}
+
+function nameScore(name: string, query: string): number {
+  const n = normalizeText(name);
+  if (n === query) return 0;
+  if (n.startsWith(query)) return 1;
+  const family = normalizeText(name.split(':')[0]);
+  if (family.includes(query)) return 2;
+  return 3;
+}
+
+/**
+ * Finds openings by name, ECO code or moves, best matches first.
+ * - Names: every word you type must start a word of the name, in any order.
+ *   "najdorf english" finds "Sicilian Defense: Najdorf Variation, English Attack".
+ *   Punctuation and accents are ignored, so "queens gambit" works.
+ * - ECO: "B20" exact, or "B" for the whole volume. ("e4" is read as a move, not ECO E4x.)
+ * - Moves: "e4 c5 Nf3" or "1.e4 c5 2.Nf3" finds lines that start with them,
+ *   and lines that reach the same position by another move order.
+ */
 export function searchLibrary(query: string, library: LibraryOpening[] = OPENING_LIBRARY): LibraryOpening[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return library;
-  return library.filter(
-    (o) =>
-      o.name.toLowerCase().includes(q) ||
-      o.eco.toLowerCase() === q ||
-      o.moves.join(' ').toLowerCase().includes(q)
+  const trimmed = query.trim();
+  if (!trimmed) return library;
+
+  if (/^[a-e](\d\d)?$/i.test(trimmed)) {
+    const eco = trimmed.toUpperCase();
+    return library
+      .filter((o) => o.eco.startsWith(eco))
+      .sort((a, b) => a.eco.localeCompare(b.eco) || a.moves.length - b.moves.length);
+  }
+
+  const moves = parseMoveQuery(trimmed);
+  if (moves) {
+    const prefix = moves.join(' ');
+    const key = positionKeysAfterMoves(moves);
+    const legal = key.length === moves.length;
+    const target = legal ? key[key.length - 1] : null;
+    const hits = library.filter((o) => {
+      const line = o.moves.join(' ');
+      return line === prefix || line.startsWith(`${prefix} `) || (target !== null && o.position === target);
+    });
+    if (hits.length > 0) {
+      return hits.sort((a, b) => a.moves.length - b.moves.length || a.name.localeCompare(b.name));
+    }
+  }
+
+  const q = normalizeText(trimmed);
+  const expanded = normalizeText(ALIASES[q] ?? q);
+  const words = expanded.split(' ').filter(Boolean);
+  const hits = library.filter((o) => {
+    const nameWords = normalizeText(o.name).split(' ');
+    return words.every((w) => nameWords.some((nw) => nw.startsWith(w)));
+  });
+  return hits.sort(
+    (a, b) =>
+      nameScore(a.name, expanded) - nameScore(b.name, expanded) ||
+      a.moves.length - b.moves.length ||
+      a.name.localeCompare(b.name)
   );
 }
 

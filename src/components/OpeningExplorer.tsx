@@ -20,7 +20,7 @@ import {
 import { loadSavedLines, parseSavedLines, storeSavedLines } from '../services/repertoireStore';
 import { ChessBoard } from './ChessBoard';
 
-const SEARCH_LIMIT = 40;
+const SEARCH_PAGE = 40;
 
 function fenAfter(moves: string[]): string {
   const chess = new Chess();
@@ -32,6 +32,11 @@ function fenAfter(moves: string[]): string {
 function moveLabel(plyIndex: number, san: string): string {
   const moveNo = Math.floor(plyIndex / 2) + 1;
   return plyIndex % 2 === 0 ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
+}
+
+/** "1. e4 c5 2. Nf3" from ["e4", "c5", "Nf3"]. */
+function numberedMoves(moves: string[]): string {
+  return moves.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${m}` : m)).join(' ');
 }
 
 function recordText(p: { wins: number; draws: number; losses: number }): string {
@@ -53,6 +58,8 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
   const [nameDraft, setNameDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [openVariations, setOpenVariations] = useState<string | null>(null);
+  const [searchShown, setSearchShown] = useState(SEARCH_PAGE);
+  const [playedOnly, setPlayedOnly] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const updateSaved = (next: SavedLine[]) => {
@@ -106,11 +113,22 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     [node, childStats]
   );
 
-  const searching = query.trim().length > 0;
-  const searchAll = useMemo(() => (searching ? searchLibrary(query) : []), [query, searching]);
+  const searching = query.trim().length > 0 || playedOnly;
+  const searchAll = useMemo(() => {
+    if (!searching) return [];
+    const hits = query.trim() ? searchLibrary(query) : searchLibrary('');
+    if (!playedOnly) return hits;
+    // Most-played first when you only want your own openings.
+    return hits
+      .filter((o) => (stats.byPosition.get(o.position)?.games ?? 0) > 0)
+      .sort((a, b) => (stats.byPosition.get(b.position)?.games ?? 0) - (stats.byPosition.get(a.position)?.games ?? 0));
+  }, [query, searching, playedOnly, stats]);
+  const hasGames = stats.byPosition.size > 0;
 
   const jumpTo = (moves: string[]) => {
     setQuery('');
+    setPlayedOnly(false);
+    setSearchShown(SEARCH_PAGE);
     setNotice(null);
     setPath(moves);
   };
@@ -167,36 +185,86 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
 
   return (
     <div className="space-y-4">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Find an opening by name, ECO code or moves (e.g. Queen's Gambit, B20)"
-          className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-9 pr-3 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
-        />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSearchShown(SEARCH_PAGE);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchAll.length > 0) jumpTo(searchAll[0].moves);
+              if (e.key === 'Escape') setQuery('');
+            }}
+            placeholder="Name, ECO or moves: najdorf, qgd, B20, 1.e4 c5 2.Nf3"
+            aria-label="Find an opening"
+            className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-9 pr-3 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
+          />
+        </div>
+        {hasGames && (
+          <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-stone-700">
+            <input
+              type="checkbox"
+              checked={playedOnly}
+              onChange={(e) => {
+                setPlayedOnly(e.target.checked);
+                setSearchShown(SEARCH_PAGE);
+              }}
+              className="accent-amber-700"
+            />
+            Only openings I've played
+          </label>
+        )}
       </div>
 
       {searching ? (
         <div className="space-y-2">
-          <p className="text-xs text-stone-500">
-            {searchAll.length} match{searchAll.length === 1 ? '' : 'es'}
-            {searchAll.length > SEARCH_LIMIT ? `, showing the first ${SEARCH_LIMIT}` : ''}. Click one to open it.
-          </p>
-          <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
-            {searchAll.slice(0, SEARCH_LIMIT).map((o: LibraryOpening) => (
-              <li key={`${o.eco}-${o.name}-${o.moves.join(' ')}`}>
-                <button type="button" onClick={() => jumpTo(o.moves)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
-                  <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{o.eco}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-stone-900">{o.name}</span>
-                    <span className="block truncate text-xs text-stone-500">{o.moves.join(' ')}</span>
-                  </span>
+          {searchAll.length === 0 ? (
+            <p className="rounded-xl border border-stone-200 bg-white p-3 text-sm text-stone-600">
+              {playedOnly
+                ? "None of your fetched games reached a named opening that matches."
+                : 'No opening matches. Try part of a name (najdorf), an ECO code (B90) or the first moves (1.e4 c5).'}
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-stone-500">
+                {searchAll.length} match{searchAll.length === 1 ? '' : 'es'}. Click one to open it{query.trim() ? ', or press Enter for the first' : ''}.
+              </p>
+              <ul className="divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
+                {searchAll.slice(0, searchShown).map((o: LibraryOpening) => {
+                  const mine = stats.byPosition.get(o.position);
+                  return (
+                    <li key={`${o.eco}-${o.name}-${o.moves.join(' ')}`}>
+                      <button type="button" onClick={() => jumpTo(o.moves)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
+                        <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{o.eco}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-stone-900">{o.name}</span>
+                          <span className="block truncate font-mono text-xs text-stone-500">{numberedMoves(o.moves)}</span>
+                        </span>
+                        {mine && (
+                          <span className="shrink-0 rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700">
+                            {mine.games} game{mine.games === 1 ? '' : 's'} · {recordText(mine)}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {searchAll.length > searchShown && (
+                <button
+                  type="button"
+                  onClick={() => setSearchShown(searchShown + SEARCH_PAGE)}
+                  className="w-full rounded-lg border border-stone-300 bg-white py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                >
+                  Show {Math.min(SEARCH_PAGE, searchAll.length - searchShown)} more ({searchAll.length - searchShown} left)
                 </button>
-              </li>
-            ))}
-          </ul>
+              )}
+            </>
+          )}
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-[minmax(0,320px)_1fr]">
@@ -238,7 +306,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                   {namedHere.moves.join(' ') !== path.join(' ') && (
                     <p className="mt-1 text-xs text-stone-600">
                       Same position by a different move order. The usual order is{' '}
-                      <span className="font-mono">{namedHere.moves.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${m}` : m)).join(' ')}</span>.
+                      <span className="font-mono">{numberedMoves(namedHere.moves)}</span>.
                     </p>
                   )}
                 </>
@@ -408,7 +476,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
               <li key={line.id} className="flex items-center gap-3 py-2">
                 <button type="button" onClick={() => jumpTo(line.moves)} className="min-w-0 flex-1 text-left hover:text-amber-800">
                   <span className="block truncate text-sm font-semibold text-stone-900">{line.name}</span>
-                  <span className="block truncate text-xs text-stone-500">{line.moves.map((m, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ${m}` : m)).join(' ')}</span>
+                  <span className="block truncate text-xs text-stone-500">{numberedMoves(line.moves)}</span>
                 </button>
                 <button type="button" onClick={() => deleteLine(line.id)} aria-label={`Delete ${line.name}`} className="text-stone-400 hover:text-rose-700">
                   <Trash2 className="h-4 w-4" />

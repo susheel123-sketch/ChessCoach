@@ -6,6 +6,7 @@ import {
   buildLibraryHits,
   buildOpeningTree,
   openingAtPosition,
+  parseMoveQuery,
   positionKeysAfterMoves,
   resolveTreeNode,
   shortVariationName,
@@ -241,6 +242,48 @@ describe('transpositions', () => {
 
   it('returns null for moves that never reach a known position', () => {
     expect(resolveTreeNode(['a4', 'h5', 'Ra3', 'Rh6', 'Rg3']).node).toBeNull();
+  });
+});
+
+describe('search', () => {
+  it('ignores apostrophes and word order', () => {
+    expect(searchLibrary('queens gambit declined')[0].name).toBe("Queen's Gambit Declined");
+    const najdorf = searchLibrary('english najdorf');
+    expect(najdorf.length).toBeGreaterThan(0);
+    expect(najdorf.every((o) => /Najdorf/.test(o.name) && /English/.test(o.name))).toBe(true);
+  });
+
+  it('puts the main line first', () => {
+    expect(searchLibrary('sicilian')[0].name).toBe('Sicilian Defense');
+    expect(searchLibrary('caro kann')[0].name).toBe('Caro-Kann Defense');
+  });
+
+  it('understands short names', () => {
+    expect(searchLibrary('qgd')[0].name).toBe("Queen's Gambit Declined");
+    expect(searchLibrary('kid')[0].name).toBe("King's Indian Defense");
+  });
+
+  it('reads typed moves with numbers, lowercase pieces and castling with zeros', () => {
+    expect(parseMoveQuery('1.e4 c5 2.nf3')).toEqual(['e4', 'c5', 'Nf3']);
+    expect(parseMoveQuery('1. e4 e5 2. Nf3 Nc6 3. bb5')).toEqual(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5']);
+    expect(parseMoveQuery('0-0')).toEqual(['O-O']);
+    expect(parseMoveQuery('b4 bxc5')).toEqual(['b4', 'bxc5']);
+    expect(parseMoveQuery('sicilian')).toBeNull();
+  });
+
+  it('finds lines by their first moves, not moves in the middle', () => {
+    const hits = searchLibrary('1.e4 c5 2.Nf3');
+    expect(hits[0].moves.join(' ')).toBe('e4 c5 Nf3');
+    expect(hits.every((o) => o.moves.join(' ').startsWith('e4 c5 Nf3') || o.position === hits[0].position)).toBe(true);
+  });
+
+  it('finds a named position typed in another move order', () => {
+    expect(searchLibrary('c4 e6 Nc3 Nf6 d4 Bb4').some((o) => o.name === 'Nimzo-Indian Defense')).toBe(true);
+  });
+
+  it('reads "e4" as a move and "E40" as an ECO code', () => {
+    expect(searchLibrary('e4')[0].moves.join(' ')).toBe('e4');
+    expect(searchLibrary('E40').every((o) => o.eco === 'E40')).toBe(true);
   });
 });
 
