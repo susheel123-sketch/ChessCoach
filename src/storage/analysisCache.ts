@@ -2,8 +2,13 @@ import type { AnalyzedGame, GameRecord } from '../types/chess';
 import { EXPLANATION_VERSION, refreshExplanations } from '../analysis/mistakeAnalyzer';
 
 /*
- * Everything here lives in the browser's localStorage, so it survives reloads
- * and closing the tab, but it is per browser/device.
+ * Saved analyses live in IndexedDB (a browser database with a much larger
+ * limit than localStorage, which is about 5 MB). They survive reloads and
+ * closing the tab, but are per browser/device.
+ *
+ * On start-up, `initAnalysisStore()` loads every saved analysis into memory
+ * and moves any older localStorage copies across, so reads stay synchronous.
+ * If IndexedDB is not available, the app falls back to localStorage as before.
  *
  * v2 stores ONE analysis per game (the deepest one), so a game stays marked as
  * analysed no matter which depth is selected later. Old v1 entries (stored per
@@ -12,11 +17,21 @@ import { EXPLANATION_VERSION, refreshExplanations } from '../analysis/mistakeAna
 
 const ANALYSIS_V1_PREFIX = 'chesscoach:analysis:v1:';
 const ANALYSIS_PREFIX = 'chesscoach:analysis:v2:';
-/** gameId -> last time it was saved or opened (ms). Used to drop the oldest when storage is full. */
+/** gameId -> last time it was saved (ms). Used only by the localStorage fallback. */
 const ANALYSIS_INDEX_KEY = 'chesscoach:analysis_index:v2';
 const GAMES_KEY = 'chesscoach:games:v1';
 const DEPTH_KEY = 'chesscoach:depth:v1';
 const SOLVED_KEY = 'chesscoach:solved_puzzles:v1';
+
+const DB_NAME = 'chesscoach';
+const DB_VERSION = 1;
+const STORE = 'analyses';
+
+/** IndexedDB handle, set once the store is ready. Null means localStorage fallback. */
+let db: IDBDatabase | null = null;
+/** Every saved analysis, by game id. Only used while `db` is open. */
+const memory = new Map<string, AnalyzedGame>();
+let initPromise: Promise<void> | null = null;
 
 function readJson<T>(key: string): T | null {
   try {
@@ -47,7 +62,7 @@ function isQuotaError(err: unknown): boolean {
 }
 
 /**
- * Save to localStorage. If storage is full, delete the oldest saved analyses
+ * localStorage fallback. If storage is full, delete the oldest saved analyses
  * (never `protectGameId`) one by one until it fits. Returns false if it still can't fit.
  */
 function setWithEviction(key: string, value: string, protectGameId?: string): boolean {
@@ -74,7 +89,7 @@ function setWithEviction(key: string, value: string, protectGameId?: string): bo
   return false;
 }
 
-/** Move any old per-depth (v1) analysis of this game into v2, keeping the deepest. */
+/** Move any old per-depth (v1) analysis of this game into v2, keeping the deepest (localStorage fallback). */
 function migrateV1(gameId: string): AnalyzedGame | null {
   let best: AnalyzedGame | null = null;
   const oldKeys: string[] = [];
@@ -102,17 +117,130 @@ function migrateV1(gameId: string): AnalyzedGame | null {
   return best;
 }
 
+// ---- IndexedDB ----
+
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function idbPut(database: IDBDatabase, analysis: AnalyzedGame): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(analysis, analysis.gameId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function readAllFromDb(database: IDBDatabase): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      const req = database.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          memory.set(String(cursor.key), cursor.value as AnalyzedGame);
+          cursor.continue();
+        } else {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** Moves analyses saved in localStorage (v1 and v2) into IndexedDB. Removes each copy only once it is safely stored. */
+async function importLegacyLocalStorage(database: IDBDatabase): Promise<void> {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && (key.startsWith(ANALYSIS_PREFIX) || key.startsWith(ANALYSIS_V1_PREFIX))) keys.push(key);
+  }
+  for (const key of keys) {
+    const a = readJson<AnalyzedGame>(key);
+    if (!a || typeof a.gameId !== 'string') {
+      localStorage.removeItem(key);
+      continue;
+    }
+    const current = memory.get(a.gameId);
+    if (current && current.depth >= a.depth) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    if (await idbPut(database, a)) {
+      memory.set(a.gameId, a);
+      localStorage.removeItem(key);
+    }
+  }
+}
+
+/**
+ * Call once when the app starts. Opens IndexedDB, loads saved analyses into
+ * memory and moves any localStorage copies across. Safe to call more than once.
+ */
+export function initAnalysisStore(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const opened = await openDb();
+      if (!opened) return; // No IndexedDB: keep using localStorage.
+      db = opened;
+      await readAllFromDb(opened);
+      await importLegacyLocalStorage(opened);
+    })();
+  }
+  return initPromise;
+}
+
+// ---- Shared read and write ----
+
+function loadExisting(gameId: string): AnalyzedGame | null {
+  return db ? memory.get(gameId) ?? null : readJson<AnalyzedGame>(`${ANALYSIS_PREFIX}${gameId}`);
+}
+
+function persistAnalysis(analysis: AnalyzedGame): boolean {
+  if (db) {
+    memory.set(analysis.gameId, analysis);
+    // Memory copy stays for this visit even if the disk write fails.
+    void idbPut(db, analysis);
+    return true;
+  }
+  const ok = setWithEviction(`${ANALYSIS_PREFIX}${analysis.gameId}`, JSON.stringify(analysis), analysis.gameId);
+  if (ok) {
+    const index = readIndex();
+    index[analysis.gameId] = Date.now();
+    writeIndex(index);
+  }
+  return ok;
+}
+
 export function loadCachedAnalysis(gameId: string): AnalyzedGame | null {
-  const cached = readJson<AnalyzedGame>(`${ANALYSIS_PREFIX}${gameId}`) ?? migrateV1(gameId);
+  const cached = db ? memory.get(gameId) ?? null : readJson<AnalyzedGame>(`${ANALYSIS_PREFIX}${gameId}`) ?? migrateV1(gameId);
   if (!cached) return null;
   // Saved with older explanation rules: regenerate the text and save the upgrade.
   if ((cached.explainVersion ?? 1) < EXPLANATION_VERSION) {
     const upgraded = refreshExplanations(cached);
-    try {
-      localStorage.setItem(`${ANALYSIS_PREFIX}${gameId}`, JSON.stringify(upgraded));
-    } catch {
-      // Couldn't save the upgrade; it will simply be redone next load.
-    }
+    persistAnalysis(upgraded);
     return upgraded;
   }
   return cached;
@@ -120,20 +248,12 @@ export function loadCachedAnalysis(gameId: string): AnalyzedGame | null {
 
 /**
  * Save a finished analysis. A shallower analysis never replaces a deeper one.
- * Returns false only if it could not be stored at all.
+ * Returns false only if it could not be stored at all (localStorage fallback only).
  */
 export function saveCachedAnalysis(analysis: AnalyzedGame): boolean {
-  const key = `${ANALYSIS_PREFIX}${analysis.gameId}`;
-  const existing = readJson<AnalyzedGame>(key);
+  const existing = loadExisting(analysis.gameId);
   if (existing && existing.depth > analysis.depth) return true;
-
-  const ok = setWithEviction(key, JSON.stringify(analysis), analysis.gameId);
-  if (ok) {
-    const index = readIndex();
-    index[analysis.gameId] = Date.now();
-    writeIndex(index);
-  }
-  return ok;
+  return persistAnalysis(analysis);
 }
 
 export function loadAllCachedAnalyses(gameIds: string[]): Record<string, AnalyzedGame> {

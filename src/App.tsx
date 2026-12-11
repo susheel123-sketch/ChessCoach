@@ -23,6 +23,7 @@ import {
   saveGames,
   loadSolvedPuzzleIds,
   saveCachedAnalysis,
+  initAnalysisStore,
 } from './storage/analysisCache';
 import { loadReviewMap, recordAnswer, saveReviewMap, type ReviewMap } from './storage/puzzleReview';
 import type { AnalyzedGame, FetchFilter, GameRecord } from './types/chess';
@@ -76,6 +77,20 @@ export function App() {
     totalPlies: number;
   } | null>(null);
   const cancelRef = useRef(false);
+
+  // Once IndexedDB is open, pull in every saved analysis (and move any old localStorage ones across).
+  useEffect(() => {
+    let alive = true;
+    void initAnalysisStore().then(() => {
+      if (!alive) return;
+      const ids = loadSavedGames().map((g) => g.id);
+      const loaded = loadAllCachedAnalyses(ids);
+      setAnalyzedMap((prev) => ({ ...loaded, ...prev }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const [selectedGameId, setSelectedGameId] = useState<string | null>(
     () => loadSavedGames()[0]?.id ?? null
