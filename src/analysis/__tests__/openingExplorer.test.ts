@@ -15,6 +15,7 @@ import {
   openingsOnPath,
   sanMovesFromPgn,
   searchLibrary,
+  savedAsOpenings,
 } from '../openingExplorer';
 import type { AnalyzedGame, AnalyzedMove, GameRecord } from '../../types/chess';
 
@@ -367,5 +368,30 @@ describe('what a move does', () => {
   });
   it('returns nothing for an illegal move', () => {
     expect(explainMove(start, 'e5')).toEqual([]);
+  });
+});
+
+describe('saved lines inside their opening', () => {
+  const saved = [
+    { id: 's1', name: "Queen's Gambit Declined:my line", moves: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Be7', 'e3', 'O-O', 'Nf3', 'h6', 'Bxf6'], createdAt: 1 },
+    { id: 's2', name: 'Reti opening:sicilian invitation', moves: ['Nf3', 'c5', 'c3'], createdAt: 2 },
+  ];
+
+  it('lists a saved line among the library variations of every position it passes', () => {
+    const tree = buildRepertoireTree(saved);
+    const afterC4 = findTreeNode(['d4', 'd5', 'c4'], tree)!;
+    const ids = [...afterC4.lines.values()].map((l) => l.savedId).filter(Boolean);
+    expect(ids).toContain('s1');
+    expect([...afterC4.lines.values()].some((l) => !l.savedId)).toBe(true);
+  });
+
+  it('finds saved lines by their own name in search', () => {
+    const pool = [...savedAsOpenings(saved), ...OPENING_LIBRARY];
+    expect(searchLibrary('reti opening sicilian', pool)[0].savedId).toBe('s2');
+  });
+
+  it('shortens names whether or not there is a space after the colon', () => {
+    expect(shortVariationName("Queen's Gambit Declined:lasker", "Queen's Gambit Declined")).toBe('Lasker');
+    expect(shortVariationName("Queen's Gambit Declined: Exchange Variation", "Queen's Gambit Declined")).toBe('Exchange Variation');
   });
 });

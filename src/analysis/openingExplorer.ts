@@ -19,6 +19,25 @@ export interface LibraryOpening {
   moves: string[];
   /** positionKey() of the position at the end of the line. */
   position: string;
+  /** Set when this is one of your saved lines, not a library line. */
+  savedId?: string;
+}
+
+/** Your saved lines in the same shape as library lines, so they can sit beside them. */
+export function savedAsOpenings(saved: SavedLine[]): LibraryOpening[] {
+  return saved
+    .filter((line) => line.moves.length > 0)
+    .map((line) => {
+      const keys = positionKeysAfterMoves(line.moves);
+      const deepest = openingsOnPath(line.moves).at(-1);
+      return {
+        eco: deepest?.eco ?? '',
+        name: line.name,
+        moves: line.moves,
+        position: keys[keys.length - 1] ?? '',
+        savedId: line.id,
+      };
+    });
 }
 
 export const OPENING_LIBRARY: LibraryOpening[] = (
@@ -314,9 +333,14 @@ export function searchLibrary(query: string, library: LibraryOpening[] = OPENING
 // ---- Your own saved lines (repertoire) ----
 
 /** The library tree with your saved lines added on top. */
+/**
+ * The library tree with your saved lines added on top. Each saved line is also
+ * listed among the variations of every position it passes through, next to the
+ * library lines, so it shows up inside its opening rather than apart from it.
+ */
 export function buildRepertoireTree(saved: SavedLine[], library: LibraryOpening[] = OPENING_LIBRARY): TreeNode {
   const root = buildOpeningTree(library);
-  for (const line of saved) {
+  for (const line of savedAsOpenings(saved)) {
     let node = root;
     const path: string[] = [];
     for (const san of line.moves) {
@@ -327,9 +351,10 @@ export function buildRepertoireTree(saved: SavedLine[], library: LibraryOpening[
         node.children.set(san, child);
       }
       child.mine = true;
+      child.lines.set(`saved:${line.savedId}`, line);
       node = child;
     }
-    if (line.moves.length > 0) node.savedName = line.name;
+    node.savedName = line.name;
   }
   return root;
 }
@@ -350,6 +375,11 @@ export function sanForMove(fen: string, from: string, to: string, promotion?: st
  * "Queen's Gambit Declined: Exchange Variation" under "Queen's Gambit Declined" becomes "Exchange Variation".
  */
 export function shortVariationName(name: string, parent: string | null): string {
-  if (parent && name.startsWith(`${parent}: `)) return name.slice(parent.length + 2);
+  if (!parent) return name;
+  // Case-insensitive, and the space after the colon is optional ("Queen's Gambit Declined:lasker").
+  if (name.toLowerCase().startsWith(`${parent.toLowerCase()}:`)) {
+    const rest = name.slice(parent.length + 1).trim();
+    return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : name;
+  }
   return name;
 }
