@@ -4,7 +4,10 @@ import { Chess } from 'chess.js';
 import {
   buildRepertoireTree,
   makeNode,
+  OPENING_LIBRARY,
+  savedAsOpenings,
   openingAtPosition,
+  openingsOnPath,
   positionKey,
   resolveTreeNode,
   searchLibrary,
@@ -48,6 +51,10 @@ function startsWith(line: string[], prefix: string[]): boolean {
 function moveLabel(plyIndex: number, san: string): string {
   const moveNo = Math.floor(plyIndex / 2) + 1;
   return plyIndex % 2 === 0 ? `${moveNo}. ${san}` : `${moveNo}... ${san}`;
+}
+
+function YourLineTag() {
+  return <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-px align-middle text-[10px] font-bold uppercase tracking-wide text-emerald-800">Your line</span>;
 }
 
 /** "1. e4 c5 2. Nf3" from ["e4", "c5", "Nf3"]. */
@@ -162,16 +169,32 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
     [node, childStats]
   );
 
+  const savedOpenings = useMemo(() => savedAsOpenings(saved), [saved]);
+  /** Saved lines grouped under the opening they belong to, e.g. "Queen's Gambit Declined". */
+  const savedByOpening = useMemo(() => {
+    const groups = new Map<string, { eco: string; lines: SavedLine[] }>();
+    for (const line of saved) {
+      const deepest = openingsOnPath(line.moves).at(-1);
+      const family = deepest ? deepest.name.split(':')[0] : 'Your own openings';
+      const group = groups.get(family) ?? { eco: deepest?.eco ?? '', lines: [] };
+      group.lines.push(line);
+      groups.set(family, group);
+    }
+    return [...groups.entries()].sort((a, b) => a[1].eco.localeCompare(b[1].eco) || a[0].localeCompare(b[0]));
+  }, [saved]);
   const searching = query.trim().length > 0 || playedOnly;
   const searchAll = useMemo(() => {
     if (!searching) return [];
-    const hits = query.trim() ? searchLibrary(query) : searchLibrary('');
+    // Your saved lines are searched along with the library, and come first.
+    const pool = [...savedOpenings, ...OPENING_LIBRARY];
+    const found = searchLibrary(query, pool);
+    const hits = [...found.filter((o) => o.savedId), ...found.filter((o) => !o.savedId)];
     if (!playedOnly) return hits;
     // Most-played first when you only want your own openings.
     return hits
       .filter((o) => (stats.byPosition.get(o.position)?.games ?? 0) > 0)
       .sort((a, b) => (stats.byPosition.get(b.position)?.games ?? 0) - (stats.byPosition.get(a.position)?.games ?? 0));
-  }, [query, searching, playedOnly, stats]);
+  }, [query, searching, playedOnly, stats, savedOpenings]);
   const hasGames = stats.byPosition.size > 0;
 
   const jumpTo = (moves: string[]) => {
@@ -286,11 +309,14 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                 {searchAll.slice(0, searchShown).map((o: LibraryOpening) => {
                   const mine = stats.byPosition.get(o.position);
                   return (
-                    <li key={`${o.eco}-${o.name}-${o.moves.join(' ')}`}>
+                    <li key={o.savedId ? `saved-${o.savedId}` : `${o.eco}-${o.name}-${o.moves.join(' ')}`}>
                       <button type="button" onClick={() => jumpTo(o.moves)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-amber-50">
                         <span className="w-10 shrink-0 font-mono text-xs font-bold text-amber-800">{o.eco}</span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold text-stone-900">{o.name}</span>
+                          <span className="block truncate text-sm font-semibold text-stone-900">
+                            {o.name}
+                            {o.savedId && <YourLineTag />}
+                          </span>
                           <span className="block truncate font-mono text-xs text-stone-500">{numberedMoves(o.moves)}</span>
                         </span>
                         {mine && (
@@ -447,9 +473,13 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                   {nextMoves.map((child) => {
                     const mine = childStats.get(child.san);
                     const hint = explainMove(boardFen, child.san)[0];
-                    const variations = [...child.lines.values()].sort((a, b) =>
-                      shortVariationName(a.name, node.label).localeCompare(shortVariationName(b.name, node.label))
+                    // Your saved lines first, then the library lines by name.
+                    const variations = [...child.lines.values()].sort(
+                      (a, b) =>
+                        Number(!!b.savedId) - Number(!!a.savedId) ||
+                        shortVariationName(a.name, node.label).localeCompare(shortVariationName(b.name, node.label))
                     );
+                    const savedHere = variations.filter((v) => v.savedId).length;
                     const expanded = openVariations === child.key;
                     return (
                       <li key={child.key}>
@@ -474,6 +504,33 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                             <span className="shrink-0 text-xs text-stone-400">not in your games</span>
                           )}
                         </button>
+                        {savedHere > 0 && !expanded && (
+                          // Your own lines through this move are always shown, without opening the full list.
+                          <ul className="mx-3 mb-2 space-y-0.5 rounded-lg border-l-2 border-emerald-400 bg-emerald-50/60 text-xs">
+                            {variations
+                              .filter((v) => v.savedId)
+                              .map((line) => {
+                                const rest = line.moves.slice(child.path.length);
+                                return (
+                                  <li key={`saved-${line.savedId}`}>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPath([...path, child.san, ...rest])}
+                                      className="block w-full px-2 py-1 text-left hover:bg-emerald-100"
+                                    >
+                                      <span className="block font-semibold text-stone-800">
+                                        {shortVariationName(line.name, node.label?.split(':')[0] ?? null)}
+                                        <YourLineTag />
+                                      </span>
+                                      <span className="block truncate font-mono text-[11px] text-stone-600">
+                                        {rest.map((san, i) => moveLabel(path.length + 1 + i, san)).join(' ') || 'ends here'}
+                                      </span>
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                          </ul>
+                        )}
                         {variations.length > 1 && (
                           <div className="px-3 pb-2">
                             <button
@@ -483,6 +540,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                             >
                               <ChevronDown className={`h-3 w-3 transition ${expanded ? 'rotate-180' : ''}`} />
                               {expanded ? 'Hide' : 'Show all'} {variations.length} lines
+                              {savedHere > 0 && <span className="font-normal text-emerald-700">(incl. {savedHere} of yours)</span>}
                             </button>
                             {expanded && (
                               <ul className="mt-1 max-h-72 divide-y divide-stone-200 overflow-y-auto rounded-lg bg-stone-50 text-xs">
@@ -491,7 +549,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                                   const rest = line.moves.slice(child.path.length);
                                   const continuation = rest.map((san, i) => moveLabel(path.length + 1 + i, san)).join(' ');
                                   return (
-                                    <li key={line.moves.join(' ')}>
+                                    <li key={line.savedId ? `saved-${line.savedId}` : line.moves.join(' ')} className={line.savedId ? 'bg-emerald-50/60' : ''}>
                                       <button
                                         type="button"
                                         onClick={() => setPath([...path, child.san, ...rest])}
@@ -499,6 +557,7 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
                                       >
                                         <span className="block font-semibold text-stone-800">
                                           {shortVariationName(line.name, node.label)}
+                                          {line.savedId && <YourLineTag />}
                                         </span>
                                         <span className="block font-mono text-[11px] text-stone-600">
                                           {continuation || 'ends here'}
@@ -547,19 +606,32 @@ export const OpeningExplorer: React.FC<OpeningExplorerProps> = ({ stats }) => {
         {saved.length === 0 ? (
           <p className="text-sm text-stone-600">Play a line on the board, then press "Save this line". Saved lines stay in this browser. Use Export to keep a backup.</p>
         ) : (
-          <ul className="divide-y divide-stone-200">
-            {saved.map((line) => (
-              <li key={line.id} className="flex items-center gap-3 py-2">
-                <button type="button" onClick={() => jumpTo(line.moves)} className="min-w-0 flex-1 text-left hover:text-amber-800">
-                  <span className="block truncate text-sm font-semibold text-stone-900">{line.name}</span>
-                  <span className="block truncate text-xs text-stone-500">{numberedMoves(line.moves)}</span>
-                </button>
-                <button type="button" onClick={() => deleteLine(line.id)} aria-label={`Delete ${line.name}`} className="text-stone-400 hover:text-rose-700">
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </li>
+          <div className="space-y-3">
+            <p className="text-xs text-stone-500">
+              Your lines also appear inside their opening above, in green under the move they go through. Here you can delete, export or import them.
+            </p>
+            {savedByOpening.map(([family, group]) => (
+              <div key={family}>
+                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-amber-800">
+                  {group.eco && <span className="mr-1 font-mono">{group.eco.slice(0, 1)}</span>}
+                  {family} ({group.lines.length})
+                </p>
+                <ul className="divide-y divide-stone-200 border-l-2 border-amber-200 pl-3">
+                  {group.lines.map((line) => (
+                    <li key={line.id} className="flex items-center gap-3 py-2">
+                      <button type="button" onClick={() => jumpTo(line.moves)} className="min-w-0 flex-1 text-left hover:text-amber-800">
+                        <span className="block truncate text-sm font-semibold text-stone-900">{shortVariationName(line.name, family)}</span>
+                        <span className="block truncate text-xs text-stone-500">{numberedMoves(line.moves)}</span>
+                      </button>
+                      <button type="button" onClick={() => deleteLine(line.id)} aria-label={`Delete ${line.name}`} className="text-stone-400 hover:text-rose-700">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
-          </ul>
+          </div>
         )}
       </div>
     </div>
